@@ -3,16 +3,10 @@ untuk nanti di implementasikan oleh junior programmer
 atau ai model yang lebih murah
 
 Isi planningnya adalah sebagai berikut :
-1. aku ingin membuat module baru untuk di /admin itu ya.
-2. untuk module baru ini adalah fitur classroom ya, aku mau dimodule class room ini ada :
-    - nama class
-    - nama user yang sebagai mentor (harus memmiliki role admin sesi)
-    - daftar user yang menjadi siswa di class yang memiliki role basic (peserta ujian)
-    - deskripsi
-    - is_active (boolean)
-3. saat kamu membuat table ini buat 2 table ya yaitu table classroom serta table transaksi yaitu classroom_mentor dan classroom_student
-4. Buat relasi antara table classroom dengan table classroom_mentor dan classroom_student
-5. aku mau di table classroom_mentor itu ada field is_priority true/false untuk menandai mentor utama di class tersebut
+1. untuk saat ini di dashboard basic dan juga admin sesi itu buat ada 2 menu yang bisa di view yaitu ujian dan classroom ya.
+2. untuk basic itu kan ada grafik performa dan juga quiz tetep ya jangan pidah.
+3. ini cuma ringkas section ujian saat ini jadi menu ujian dan juga class room yananti kalau di click list ujian dan classroom akan muncul.
+4. di new page ya
 
 
 

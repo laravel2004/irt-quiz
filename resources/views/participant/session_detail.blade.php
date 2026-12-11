@@ -4,9 +4,9 @@
 
 @section('content')
 <div class="container" style="padding: 40px 20px;">
-    <div style="margin-bottom: 24px;">
-        <a href="{{ route('participant.dashboard') }}" style="color: #475569; text-decoration: none; display: inline-flex; align-items: center; gap: 8px; font-size: 0.95rem;">
-            <i class="fas fa-arrow-left"></i> Kembali ke Dashboard
+    <div style="margin-bottom: 24px; display: flex; gap: 16px; align-items: center; flex-wrap: wrap;">
+        <a href="{{ route('participant.exams.index') }}" style="color: #475569; text-decoration: none; display: inline-flex; align-items: center; gap: 8px; font-size: 0.95rem;">
+            <i class="fas fa-arrow-left"></i> Kembali ke Daftar Ujian
         </a>
     </div>
 

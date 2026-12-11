@@ -25,14 +25,22 @@ class DashboardController extends Controller
 
         $registrations = ExamSessionParticipant::where('user_id', $user->id)
             ->with([
-                'examSession.sessionCategories.category',
-                'examSession.sessionCategories.subCategories.subCategory',
+                'examSession',
                 'result',
             ])
             ->orderBy('created_at', 'asc')
             ->get();
 
         $groupedRegistrations = $registrations->groupBy('exam_session_id');
+
+        $totalExamsCount = $groupedRegistrations->count();
+        $pendingExamsCount = $groupedRegistrations->filter(function ($sessionRegistrations) {
+            return ! $sessionRegistrations->contains(fn ($reg) => ! is_null($reg->finished_at));
+        })->count();
+
+        $totalClassroomsCount = $user->enrolledClassrooms()
+            ->where('classrooms.is_active', true)
+            ->count();
 
         $scoreRows = $registrations
             ->filter(fn ($registration) => $registration->finished_at && $registration->result?->irt_score !== null)
@@ -78,7 +86,39 @@ class DashboardController extends Controller
         $quizCard = $quizService->todaySummary($user);
         $leaderboardData = $quizService->getWeeklyLeaderboardData($user);
 
-        return view('participant.dashboard', compact('groupedRegistrations', 'scoreChartData', 'quizCard', 'leaderboardData'));
+        return view('participant.dashboard', compact(
+            'scoreChartData',
+            'quizCard',
+            'leaderboardData',
+            'totalExamsCount',
+            'pendingExamsCount',
+            'totalClassroomsCount'
+        ));
+    }
+
+    public function exams(Request $request)
+    {
+        $user = auth()->user();
+
+        $query = ExamSessionParticipant::where('user_id', $user->id)
+            ->with([
+                'examSession.sessionCategories.category',
+                'examSession.sessionCategories.subCategories.subCategory',
+                'result',
+            ])
+            ->orderBy('created_at', 'asc');
+
+        if ($request->filled('search')) {
+            $search = strtolower(trim($request->input('search')));
+            $query->whereHas('examSession', function ($q) use ($search) {
+                $q->whereRaw('LOWER(name) LIKE ?', ['%'.$search.'%']);
+            });
+        }
+
+        $registrations = $query->get();
+        $groupedRegistrations = $registrations->groupBy('exam_session_id');
+
+        return view('participant.exams.index', compact('groupedRegistrations'));
     }
 
     public function updateJenjang(Request $request)

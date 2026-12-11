@@ -227,88 +227,66 @@
         @endif
     </div>
 
+    <!-- Menu Utama: Ujian & Classroom -->
     <div class="glass animate-fade-in" style="padding: 32px;">
-        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 24px; flex-wrap: wrap; gap: 16px;">
-            <h3 style="font-family: 'Outfit', sans-serif; margin: 0;">Ujian Saya</h3>
-            <div style="display: flex; gap: 8px;">
-                <button type="button" class="btn-primary" onclick="filterExam('all')" id="btn-filter-all" style="padding: 6px 16px; font-size: 0.85rem; border-radius: 99px;">Semua</button>
-                <button type="button" class="btn-primary" onclick="filterExam('pending')" id="btn-filter-pending" style="background: #f1f5f9; color: #475569; padding: 6px 16px; font-size: 0.85rem; border-radius: 99px; border: 1px solid #cbd5e1;">Belum Dikerjakan</button>
-                <button type="button" class="btn-primary" onclick="filterExam('done')" id="btn-filter-done" style="background: #f1f5f9; color: #475569; padding: 6px 16px; font-size: 0.85rem; border-radius: 99px; border: 1px solid #cbd5e1;">Pernah Dikerjakan</button>
-            </div>
+        <div style="margin-bottom: 24px;">
+            <h3 style="font-family: 'Outfit', sans-serif; margin: 0 0 6px;">Menu Belajar</h3>
+            <p style="color: var(--text-secondary); margin: 0; font-size: 0.92rem;">
+                Pilih menu di bawah untuk melihat daftar sesi ujian atau classroom yang kamu ikuti.
+            </p>
         </div>
-        
-        <div class="responsive-grid" style="grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 24px;">
-            @forelse($groupedRegistrations as $sessionId => $sessionRegistrations)
-            @php 
-                $session = $sessionRegistrations->first()->examSession; 
-                $latestReg = $sessionRegistrations->last();
-                
-                $now = now();
-                $start = \Carbon\Carbon::parse($session->start_date . ' ' . $session->start_time);
-                $end = \Carbon\Carbon::parse($session->end_date . ' ' . $session->end_time);
-                $isPastEnd = $now->gt($end);
-                $isBeforeStart = $now->lt($start);
-                $isClosed = !$session->is_active || $isPastEnd;
-                $hasFinishedAny = $sessionRegistrations->contains(function($reg) { return !is_null($reg->finished_at); });
-                $statusPengerjaan = $hasFinishedAny ? 'done' : 'pending';
-            @endphp
-            <div class="glass card-hover exam-card" data-status="{{ $statusPengerjaan }}" style="padding: 24px; border-radius: 16px; display: flex; flex-direction: column; justify-content: space-between; position: relative;">
-                <div style="position: absolute; top: 24px; right: 24px;">
-                    @if($latestReg->privilege === 'premium')
-                        <span class="badge" style="font-size: 0.7rem; background: #fef9c3; color: #854d0e; border: 1px solid #fde047;">
-                            <i class="fas fa-star" style="margin-right: 4px;"></i> Premium
+
+        <div class="responsive-grid" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 20px;">
+            <!-- Menu 1: Ujian -->
+            <a href="{{ route('participant.exams.index') }}" class="glass card-hover" style="padding: 28px; border-radius: 18px; text-decoration: none; color: inherit; display: flex; flex-direction: column; justify-content: space-between; gap: 20px; border: 1px solid #dbeafe; background: linear-gradient(135deg, #ffffff 0%, #eff6ff 100%);">
+                <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 12px;">
+                    <div style="width: 54px; height: 54px; border-radius: 14px; background: rgba(37, 99, 235, 0.12); color: #2563eb; display: flex; align-items: center; justify-content: center; font-size: 1.5rem;">
+                        <i class="fas fa-file-alt"></i>
+                    </div>
+                    <div style="display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end;">
+                        <span class="badge" style="background: #dbeafe; color: #1d4ed8; padding: 5px 12px; border-radius: 99px;">
+                            {{ number_format($totalExamsCount ?? 0) }} Sesi
                         </span>
-                    @else
-                        <span class="badge" style="font-size: 0.7rem; background: #eff6ff; color: var(--text-secondary);">
-                            General
-                        </span>
-                    @endif
+                        @if(($pendingExamsCount ?? 0) > 0)
+                            <span class="badge" style="background: #fef3c7; color: #92400e; padding: 5px 12px; border-radius: 99px;">
+                                {{ number_format($pendingExamsCount) }} Belum Dikerjakan
+                            </span>
+                        @endif
+                    </div>
                 </div>
                 <div>
-                    <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 16px; padding-right: 100px;">
-                        <span class="badge {{ $session->is_active ? 'active' : '' }}" style="font-size: 0.7rem;">
-                            {{ $session->is_active ? 'Sesi Terbuka' : 'Sesi Tertutup' }}
-                        </span>
-                    </div>
-                    <h4 style="font-family: 'Outfit', sans-serif; font-size: 1.2rem; margin-bottom: 12px; color: #0f172a;">{{ $session->name }}</h4>
-                    
-                    <div style="background: #f8fafc; border-radius: 12px; padding: 16px; margin-bottom: 20px;">
-                        <div style="display: flex; flex-direction: column; gap: 12px; margin-bottom: 16px; font-size: 0.85rem; color: var(--text-secondary);">
-                            <div style="display: flex; align-items: center; gap: 8px;">
-                                <i class="fas fa-calendar-check" style="width: 16px; color: #10b981;"></i> 
-                                <span><strong>Mulai:</strong> {{ \Carbon\Carbon::parse($session->start_date . ' ' . $session->start_time)->translatedFormat('d M Y, H:i') }} WIB</span>
-                            </div>
-                            <div style="display: flex; align-items: center; gap: 8px;">
-                                <i class="fas fa-calendar-times" style="width: 16px; color: #ef4444;"></i> 
-                                <span><strong>Berakhir:</strong> {{ \Carbon\Carbon::parse($session->end_date . ' ' . $session->end_time)->translatedFormat('d M Y, H:i') }} WIB</span>
-                            </div>
-                        </div>
-
-
-                    </div>
+                    <h4 style="font-family: 'Outfit', sans-serif; font-size: 1.3rem; margin: 0 0 6px; color: #0f172a;">Ujian</h4>
+                    <p style="color: var(--text-secondary); font-size: 0.9rem; margin: 0; line-height: 1.5;">
+                        Lihat daftar sesi tryout & ujian yang terdaftar, mulai ujian, atau tinjau hasil pengerjaanmu.
+                    </p>
                 </div>
-
-                <div style="display: flex; flex-direction: column; gap: 8px;">
-                    <a href="{{ route('participant.session.show', $session->id) }}" class="btn-primary" style="background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; width: 100%; height: 44px; display: flex; align-items: center; justify-content: center; text-decoration: none; font-size: 0.9rem;">
-                        <i class="fas fa-circle-info" style="margin-right: 8px;"></i> Detail Sesi
-                    </a>
-
-
-
-
-
-                    @if($isClosed && $session->discussion_pdf && $latestReg->privilege === 'premium')
-                        <a href="{{ asset('storage/' . $session->discussion_pdf) }}" target="_blank" class="btn-primary" style="background: #dcfce7; color: #166534; border: 1px solid #86efac; width: 100%; height: 44px; display: flex; align-items: center; justify-content: center; text-decoration: none;">
-                            <i class="fas fa-file-pdf" style="margin-right: 8px;"></i> Download PDF Pembahasan
-                        </a>
-                    @endif
+                <div style="color: #2563eb; font-weight: 600; font-size: 0.92rem; display: flex; align-items: center; gap: 8px;">
+                    <span>Buka Daftar Ujian</span>
+                    <i class="fas fa-arrow-right"></i>
                 </div>
-            </div>
-            @empty
-            <div style="grid-column: 1 / -1; text-align: center; padding: 60px; color: var(--text-secondary);">
-                <i class="fas fa-book-open" style="font-size: 3rem; margin-bottom: 16px; opacity: 0.2;"></i>
-                <p>Anda belum terdaftar di sesi ujian manapun.</p>
-            @endforelse
+            </a>
+
+            <!-- Menu 2: Classroom -->
+            <a href="{{ route('participant.classrooms.index') }}" class="glass card-hover" style="padding: 28px; border-radius: 18px; text-decoration: none; color: inherit; display: flex; flex-direction: column; justify-content: space-between; gap: 20px; border: 1px solid #ede9fe; background: linear-gradient(135deg, #ffffff 0%, #f5f3ff 100%);">
+                <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 12px;">
+                    <div style="width: 54px; height: 54px; border-radius: 14px; background: rgba(124, 58, 237, 0.12); color: #7c3aed; display: flex; align-items: center; justify-content: center; font-size: 1.5rem;">
+                        <i class="fas fa-chalkboard-teacher"></i>
+                    </div>
+                    <span class="badge" style="background: #ede9fe; color: #6d28d9; padding: 5px 12px; border-radius: 99px;">
+                        {{ number_format($totalClassroomsCount ?? 0) }} Classroom
+                    </span>
+                </div>
+                <div>
+                    <h4 style="font-family: 'Outfit', sans-serif; font-size: 1.3rem; margin: 0 0 6px; color: #0f172a;">Classroom</h4>
+                    <p style="color: var(--text-secondary); font-size: 0.9rem; margin: 0; line-height: 1.5;">
+                        Lihat daftar kelas yang kamu ikuti beserta mentor pembimbing dan teman sekelasmu.
+                    </p>
+                </div>
+                <div style="color: #7c3aed; font-weight: 600; font-size: 0.92rem; display: flex; align-items: center; gap: 8px;">
+                    <span>Buka Daftar Classroom</span>
+                    <i class="fas fa-arrow-right"></i>
+                </div>
+            </a>
         </div>
     </div>
 </div>
@@ -484,30 +462,6 @@ document.querySelectorAll('.retake-form').forEach(form => {
     });
 });
 
-function filterExam(status) {
-    document.querySelectorAll('.exam-card').forEach(card => {
-        if (status === 'all' || card.dataset.status === status) {
-            card.style.display = 'flex';
-        } else {
-            card.style.display = 'none';
-        }
-    });
-
-    const buttons = ['all', 'pending', 'done'];
-    buttons.forEach(btn => {
-        const el = document.getElementById('btn-filter-' + btn);
-        if (!el) return;
-        if (btn === status) {
-            el.style.background = '#2563eb';
-            el.style.color = '#fff';
-            el.style.border = 'none';
-        } else {
-            el.style.background = '#f1f5f9';
-            el.style.color = '#475569';
-            el.style.border = '1px solid #cbd5e1';
-        }
-    });
-}
 </script>
 
 @endsection

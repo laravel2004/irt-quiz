@@ -85,6 +85,17 @@
     }
 </style>
 
+@if(auth()->user() && auth()->user()->role === 'admin_sesi')
+<div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; flex-wrap: wrap; gap: 12px;">
+    <a href="{{ route('admin-sesi.dashboard') }}" class="btn-primary" style="background: #ffffff; color: var(--text-primary); border: 1px solid var(--glass-border); text-decoration: none; padding: 10px 16px;">
+        <i class="fas fa-arrow-left"></i> Kembali ke Dashboard
+    </a>
+    <a href="{{ route('admin-sesi.classrooms.index') }}" class="btn-primary" style="background: rgba(124, 58, 237, 0.1); color: #7c3aed; text-decoration: none; padding: 10px 16px;">
+        <i class="fas fa-chalkboard-teacher"></i> Lihat Daftar Classroom
+    </a>
+</div>
+@endif
+
 <div class="glass animate-fade-in" style="padding: 32px; margin-bottom: 24px;">
     <div class="flex-stack-mobile" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 32px; gap: 20px;">
         <div>

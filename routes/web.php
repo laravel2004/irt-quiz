@@ -6,7 +6,8 @@ Route::get('/', function() {
     if (auth()->check()) {
         $role = auth()->user()->role;
         if ($role === 'superadmin') return redirect()->route('admin.dashboard');
-        if (in_array($role, ['admin_sesi', 'admin'])) return redirect()->route('admin.sessions.index');
+        if ($role === 'admin_sesi') return redirect()->route('admin-sesi.dashboard');
+        if ($role === 'admin') return redirect()->route('admin.sessions.index');
         return redirect()->route('participant.dashboard');
     }
     return view('participant.auth.login');
@@ -23,6 +24,9 @@ Route::middleware(['auth'])->group(function() {
 
     Route::get('/dashboard', [\App\Http\Controllers\Participant\DashboardController::class, 'index'])->name('participant.dashboard');
     Route::post('/dashboard', function () { return redirect()->route('participant.dashboard'); });
+    Route::get('/dashboard/exams', [\App\Http\Controllers\Participant\DashboardController::class, 'exams'])->name('participant.exams.index');
+    Route::get('/dashboard/classrooms', [\App\Http\Controllers\Participant\ClassroomController::class, 'index'])->name('participant.classrooms.index');
+    Route::get('/dashboard/classrooms/{id}', [\App\Http\Controllers\Participant\ClassroomController::class, 'show'])->name('participant.classrooms.show');
     Route::get('/quiz', [\App\Http\Controllers\Participant\QuizController::class, 'show'])->name('participant.quiz');
     Route::post('/quiz/{attempt}/answer', [\App\Http\Controllers\Participant\QuizController::class, 'answer'])->name('participant.quiz.answer');
     Route::post('/dashboard/join-session', [\App\Http\Controllers\Participant\DashboardController::class, 'joinSession'])->name('participant.join-session');
@@ -46,10 +50,12 @@ Route::middleware(['auth'])->group(function() {
     Route::get('/exam/{code}/success', [\App\Http\Controllers\ExamController::class, 'success'])->name('exam.success');
     Route::get('/exam/{code}/check-status', [\App\Http\Controllers\ExamController::class, 'checkStatus'])->name('exam.check_status');
 });
-// Alias for admin_sesi dashboard
-Route::get('/admin-sesi', function () {
-    return redirect()->route('admin.sessions.index');
-})->middleware(\App\Http\Middleware\AdminMiddleware::class);
+// Dashboard & Modul Classroom khusus Admin Sesi
+Route::middleware(\App\Http\Middleware\AdminMiddleware::class)->group(function () {
+    Route::get('/admin-sesi', [\App\Http\Controllers\AdminSesi\DashboardController::class, 'index'])->name('admin-sesi.dashboard');
+    Route::get('/admin-sesi/classrooms', [\App\Http\Controllers\AdminSesi\ClassroomController::class, 'index'])->name('admin-sesi.classrooms.index');
+    Route::get('/admin-sesi/classrooms/{id}', [\App\Http\Controllers\AdminSesi\ClassroomController::class, 'show'])->name('admin-sesi.classrooms.show');
+});
 // Public Session Registration (Can be used by anyone to register for a session)
 Route::get('/register-session/{code}', [\App\Http\Controllers\PublicSessionController::class, 'registration'])->name('public.session.registration');
 Route::post('/register-session/{code}', [\App\Http\Controllers\PublicSessionController::class, 'register'])->name('public.session.register');

@@ -57,7 +57,11 @@ class AuthController extends Controller
                 return redirect()->intended(route('admin.dashboard'));
             }
             
-            if (in_array($user->role, ['admin_sesi', 'admin'])) {
+            if ($user->role === 'admin_sesi') {
+                return redirect()->intended(route('admin-sesi.dashboard'));
+            }
+
+            if ($user->role === 'admin') {
                 return redirect()->intended(route('admin.sessions.index'));
             }
             
