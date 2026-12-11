@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Participant;
 
 use App\Http\Controllers\Controller;
 use App\Models\Classroom;
+use App\Models\ClassroomAttendance;
 use Illuminate\Http\Request;
 
 class ClassroomController extends Controller
@@ -35,7 +36,7 @@ class ClassroomController extends Controller
     }
 
     /**
-     * Menampilkan detail classroom bagi siswa yang terdaftar pada classroom aktif tersebut.
+     * Menampilkan detail classroom beserta List Activity (absensi mentor yang sudah disubmit).
      */
     public function show(Request $request, int $id)
     {
@@ -53,28 +54,58 @@ class ClassroomController extends Controller
         $totalMentorsCount = $classroom->mentors()->count();
         $totalStudentsCount = $classroom->students()->count();
 
+        // List Activity: hanya absensi yang sudah disubmit oleh mentor, terbaru paling atas
+        $activitiesQuery = ClassroomAttendance::with('mentor')
+            ->where('classroom_id', $classroom->id)
+            ->whereNotNull('submitted_at')
+            ->orderByDesc('meeting_date')
+            ->orderByDesc('submitted_at')
+            ->orderByDesc('id');
+
+        $totalActivitiesCount = (clone $activitiesQuery)->count();
+        $activities = $activitiesQuery
+            ->paginate(10, ['*'], 'activity_page')
+            ->withQueryString();
+
         $mentors = $classroom->mentors()
             ->get(['users.id', 'users.name', 'users.email']);
-
-        $studentsQuery = $classroom->students();
-        if ($request->filled('student_search')) {
-            $search = strtolower(trim($request->input('student_search')));
-            $studentsQuery->where(function ($q) use ($search) {
-                $q->whereRaw('LOWER(users.name) LIKE ?', ['%'.$search.'%'])
-                    ->orWhereRaw('LOWER(COALESCE(users.jenjang, \'\')) LIKE ?', ['%'.$search.'%']);
-            });
-        }
-
-        $students = $studentsQuery
-            ->paginate(15, ['users.id', 'users.name', 'users.jenjang'])
-            ->withQueryString();
 
         return view('participant.classrooms.show', compact(
             'classroom',
             'totalMentorsCount',
             'totalStudentsCount',
-            'mentors',
-            'students'
+            'totalActivitiesCount',
+            'activities',
+            'mentors'
         ));
+    }
+
+    /**
+     * Menampilkan detail 1 aktivitas pertemuan berisi link Materi & link Rekaman Zoom Meeting.
+     */
+    public function showActivity(int $classroomId, int $attendanceId)
+    {
+        $user = auth()->user();
+
+        $classroom = Classroom::where('id', $classroomId)
+            ->where('is_active', true)
+            ->whereHas('students', fn ($q) => $q->where('users.id', $user->id))
+            ->first();
+
+        if (! $classroom) {
+            abort(403, 'Anda tidak memiliki akses ke classroom ini atau classroom tidak aktif.');
+        }
+
+        $activity = ClassroomAttendance::with('mentor')
+            ->where('id', $attendanceId)
+            ->where('classroom_id', $classroom->id)
+            ->whereNotNull('submitted_at')
+            ->first();
+
+        if (! $activity) {
+            abort(404, 'Aktivitas pertemuan tidak ditemukan.');
+        }
+
+        return view('participant.classrooms.activity_show', compact('classroom', 'activity'));
     }
 }

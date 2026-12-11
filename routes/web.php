@@ -27,6 +27,7 @@ Route::middleware(['auth'])->group(function() {
     Route::get('/dashboard/exams', [\App\Http\Controllers\Participant\DashboardController::class, 'exams'])->name('participant.exams.index');
     Route::get('/dashboard/classrooms', [\App\Http\Controllers\Participant\ClassroomController::class, 'index'])->name('participant.classrooms.index');
     Route::get('/dashboard/classrooms/{id}', [\App\Http\Controllers\Participant\ClassroomController::class, 'show'])->name('participant.classrooms.show');
+    Route::get('/dashboard/classrooms/{classroomId}/activities/{attendanceId}', [\App\Http\Controllers\Participant\ClassroomController::class, 'showActivity'])->name('participant.classrooms.activities.show');
     Route::get('/quiz', [\App\Http\Controllers\Participant\QuizController::class, 'show'])->name('participant.quiz');
     Route::post('/quiz/{attempt}/answer', [\App\Http\Controllers\Participant\QuizController::class, 'answer'])->name('participant.quiz.answer');
     Route::post('/dashboard/join-session', [\App\Http\Controllers\Participant\DashboardController::class, 'joinSession'])->name('participant.join-session');
@@ -100,6 +101,9 @@ Route::middleware(AdminMiddleware::class)->group(function () {
         Route::post('/admin/participants/bulk-report/generate', [\App\Http\Controllers\Admin\ParticipantController::class, 'bulkGenerateReport'])->name('admin.participants.bulk-generate-report');
         Route::resource('/admin/participants', \App\Http\Controllers\Admin\ParticipantController::class)->names('admin.participants');
         
+        // Presensi Mentor (khusus role admin_sesi)
+        Route::get('/admin/participants/{id}/attendances', [\App\Http\Controllers\Admin\ParticipantController::class, 'attendances'])->name('admin.participants.attendances');
+
         // Cetak Raport
         Route::get('/admin/participants/{id}/report-sessions', [\App\Http\Controllers\Admin\ParticipantController::class, 'getReportSessions'])->name('admin.participants.report-sessions');
         Route::get('/admin/participants/{id}/report-history', [\App\Http\Controllers\Admin\ParticipantController::class, 'reportHistory'])->name('admin.participants.report-history');

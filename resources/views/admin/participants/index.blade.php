@@ -40,7 +40,7 @@
                     <th>WHATSAPP</th>
                     <th>ROLE</th>
                     <th>SEKOLAH</th>
-                    <th style="width: 150px; text-align: center;">AKSI</th>
+                    <th style="width: 190px; text-align: center;">AKSI</th>
                 </tr>
             </thead>
             <tbody>
@@ -63,6 +63,11 @@
                     </td>
                     <td style="font-size: 0.85rem; color: var(--text-secondary);">{{ Str::limit($user->address, 50) ?? '-' }}</td>
                     <td style="text-align: center;">
+                        @if($user->role === 'admin_sesi')
+                        <a href="{{ route('admin.participants.attendances', $user->id) }}" class="btn-icon" title="Presensi Mentor" style="color: #7c3aed;">
+                            <i class="fas fa-clipboard-check"></i>
+                        </a>
+                        @endif
                         <button class="btn-icon" onclick="openReportHistoryModal({{ $user->id }})" title="History Raport" style="color: #3b82f6;">
                             <i class="fas fa-history"></i>
                         </button>

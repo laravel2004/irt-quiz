@@ -8,6 +8,8 @@ use App\Traits\ResponseTrait;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Validator;
+use App\Models\Classroom;
+use App\Models\ClassroomAttendance;
 use App\Models\ExamSessionParticipant;
 use App\Models\ReportCard;
 use App\Jobs\GenerateReportCardJob;
@@ -390,5 +392,83 @@ class ParticipantController extends Controller
         return $this->successResponse([
             'report_cards' => $reportCards,
         ], 'Bulk raport sedang diproses.');
+    }
+
+    /**
+     * Menampilkan riwayat presensi mentor (role admin_sesi) di seluruh classroom
+     * dengan filter start_date, end_date, status, dan classroom_id (urut terbaru paling atas).
+     */
+    public function attendances(Request $request, int $id)
+    {
+        $mentor = User::findOrFail($id);
+
+        if ($mentor->role !== 'admin_sesi') {
+            abort(404, 'Riwayat presensi hanya tersedia untuk user dengan role Admin Sesi.');
+        }
+
+        $validated = $request->validate([
+            'start_date' => ['nullable', 'date'],
+            'end_date' => ['nullable', 'date', 'after_or_equal:start_date'],
+            'status' => ['nullable', 'in:submitted,pending'],
+            'classroom_id' => ['nullable', 'integer', 'exists:classrooms,id'],
+        ], [
+            'start_date.date' => 'Format tanggal mulai tidak valid.',
+            'end_date.date' => 'Format tanggal akhir tidak valid.',
+            'end_date.after_or_equal' => 'Tanggal akhir tidak boleh lebih kecil dari tanggal mulai.',
+        ]);
+
+        $query = ClassroomAttendance::with('classroom')
+            ->where('mentor_id', $mentor->id);
+
+        if (! empty($validated['start_date'])) {
+            $query->whereDate('meeting_date', '>=', $validated['start_date']);
+        }
+
+        if (! empty($validated['end_date'])) {
+            $query->whereDate('meeting_date', '<=', $validated['end_date']);
+        }
+
+        if (! empty($validated['classroom_id'])) {
+            $query->where('classroom_id', (int) $validated['classroom_id']);
+        }
+
+        if (! empty($validated['status'])) {
+            if ($validated['status'] === 'submitted') {
+                $query->whereNotNull('submitted_at');
+            } else {
+                $query->whereNull('submitted_at');
+            }
+        }
+
+        // Hitung ringkasan statistik sesuai filter yang aktif
+        $totalCount = (clone $query)->count();
+        $submittedCount = (clone $query)->whereNotNull('submitted_at')->count();
+        $pendingCount = (clone $query)->whereNull('submitted_at')->count();
+
+        // Urutkan dari data terbaru paling atas
+        $attendances = $query
+            ->orderByDesc('meeting_date')
+            ->orderByDesc('submitted_at')
+            ->orderByDesc('id')
+            ->paginate(15)
+            ->withQueryString();
+
+        // Daftar classroom yang pernah memiliki presensi untuk mentor ini (untuk dropdown filter)
+        $classroomIds = ClassroomAttendance::where('mentor_id', $mentor->id)
+            ->distinct()
+            ->pluck('classroom_id');
+
+        $classrooms = Classroom::whereIn('id', $classroomIds)
+            ->orderBy('name')
+            ->get(['id', 'name']);
+
+        return view('admin.participants.attendances', compact(
+            'mentor',
+            'attendances',
+            'classrooms',
+            'totalCount',
+            'submittedCount',
+            'pendingCount'
+        ));
     }
 }
