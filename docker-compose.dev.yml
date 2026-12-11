@@ -97,6 +97,29 @@ services:
     volumes:
       - .:/app
 
+  scheduler:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: irt_quiz_scheduler_dev
+    restart: unless-stopped
+    command: php artisan schedule:work
+    env_file:
+      - .env
+    environment:
+      TZ: Asia/Jakarta
+      DB_HOST: mysql
+      REDIS_HOST: redis
+      CACHE_STORE: redis
+      QUEUE_CONNECTION: redis
+    depends_on:
+      redis:
+        condition: service_healthy
+      mysql:
+        condition: service_healthy
+    volumes:
+      - .:/app
+
 volumes:
   redis_data_dev:
   mysql_data_dev:

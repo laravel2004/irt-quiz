@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\AdminSesi;
 
 use App\Http\Controllers\Controller;
+use App\Models\ClassroomAttendance;
 use App\Models\ExamSession;
 
 class DashboardController extends Controller
@@ -23,9 +24,19 @@ class DashboardController extends Controller
             ->where('classrooms.is_active', true)
             ->count();
 
+        // Pemberitahuan jadwal absensi yang belum disubmit (hari ini & tertunda sebelumnya)
+        $pendingAttendances = ClassroomAttendance::with('classroom')
+            ->where('mentor_id', $user->id)
+            ->whereNull('submitted_at')
+            ->whereDate('meeting_date', '<=', now('Asia/Jakarta')->toDateString())
+            ->whereHas('classroom', fn ($q) => $q->where('is_active', true))
+            ->orderByDesc('meeting_date')
+            ->get();
+
         return view('admin_sesi.dashboard', compact(
             'assignedSessionsCount',
-            'mentoredClassroomsCount'
+            'mentoredClassroomsCount',
+            'pendingAttendances'
         ));
     }
 }

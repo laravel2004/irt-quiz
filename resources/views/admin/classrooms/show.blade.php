@@ -8,9 +8,14 @@
     <a href="{{ route('admin.classrooms.index') }}" class="btn-primary" style="background: #ffffff; color: var(--text-primary); border: 1px solid var(--glass-border); text-decoration: none; padding: 10px 16px;">
         <i class="fas fa-arrow-left"></i> Kembali ke Daftar Classroom
     </a>
-    <a href="{{ route('admin.classrooms.edit', $classroom->id) }}" class="btn-primary" style="text-decoration: none; padding: 10px 16px;">
-        <i class="fas fa-edit"></i> Edit Classroom
-    </a>
+    <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+        <a href="{{ route('admin.classrooms.schedule.edit', $classroom->id) }}" class="btn-primary" style="background: #7c3aed; text-decoration: none; padding: 10px 16px;">
+            <i class="fas fa-calendar-check"></i> Setting Jadwal
+        </a>
+        <a href="{{ route('admin.classrooms.edit', $classroom->id) }}" class="btn-primary" style="text-decoration: none; padding: 10px 16px;">
+            <i class="fas fa-edit"></i> Edit Classroom
+        </a>
+    </div>
 </div>
 
 <!-- Ringkasan Info Classroom -->

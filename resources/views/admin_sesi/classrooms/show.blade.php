@@ -11,6 +11,18 @@
         </a>
     </div>
 
+    @if(session('success'))
+        <div class="glass animate-fade-in" style="padding: 16px 20px; margin-bottom: 20px; background: rgba(16, 185, 129, 0.1); border-left: 4px solid #10b981; color: #065f46;">
+            <i class="fas fa-check-circle" style="margin-right: 8px;"></i> {{ session('success') }}
+        </div>
+    @endif
+
+    @if(session('error'))
+        <div class="glass animate-fade-in" style="padding: 16px 20px; margin-bottom: 20px; background: rgba(239, 68, 68, 0.1); border-left: 4px solid #ef4444; color: #991b1b;">
+            <i class="fas fa-exclamation-triangle" style="margin-right: 8px;"></i> {{ session('error') }}
+        </div>
+    @endif
+
     <!-- Ringkasan Classroom -->
     <div class="glass animate-fade-in" style="padding: 28px; margin-bottom: 24px;">
         <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 8px;">
@@ -32,6 +44,138 @@
                 {{ number_format($totalStudentsCount) }} Siswa
             </span>
         </div>
+    </div>
+
+    <!-- Section Jadwal & Absensi Pertemuan -->
+    <div class="glass animate-fade-in" style="padding: 28px; margin-bottom: 24px;">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; flex-wrap: wrap; gap: 12px;">
+            <div>
+                <h3 style="font-family: 'Outfit', sans-serif; margin-bottom: 4px;">
+                    Jadwal & Absensi Pertemuan ({{ number_format($totalAttendancesCount) }})
+                </h3>
+                <p style="color: var(--text-secondary); font-size: 0.88rem; margin: 0;">Isi absensi untuk pertemuan yang ditugaskan kepada Anda.</p>
+            </div>
+
+            <form method="GET" action="{{ route('admin-sesi.classrooms.show', $classroom->id) }}" style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 0;">
+                @if(request('student_search'))
+                    <input type="hidden" name="student_search" value="{{ request('student_search') }}">
+                @endif
+                @if(request('student_page'))
+                    <input type="hidden" name="student_page" value="{{ request('student_page') }}">
+                @endif
+                @if(request('mentor_page'))
+                    <input type="hidden" name="mentor_page" value="{{ request('mentor_page') }}">
+                @endif
+                <select name="attendance_status" class="form-input" style="width: 150px; padding: 8px 12px; font-size: 0.85rem; margin-bottom: 0;" onchange="this.form.submit()">
+                    <option value="">Semua Status</option>
+                    <option value="pending" {{ request('attendance_status') === 'pending' ? 'selected' : '' }}>Belum Absen</option>
+                    <option value="submitted" {{ request('attendance_status') === 'submitted' ? 'selected' : '' }}>Sudah Absen</option>
+                </select>
+                <select name="attendance_per_page" class="form-input" style="width: 125px; padding: 8px 12px; font-size: 0.85rem; margin-bottom: 0;" onchange="this.form.submit()">
+                    @foreach([5, 10, 15, 25] as $size)
+                        <option value="{{ $size }}" {{ (int) $attendancePerPage === $size ? 'selected' : '' }}>{{ $size }} / hal</option>
+                    @endforeach
+                </select>
+            </form>
+        </div>
+
+        <div class="table-responsive">
+            <table class="data-table">
+                <thead>
+                    <tr>
+                        <th style="width: 55px;">NO</th>
+                        <th>TANGGAL PERTEMUAN</th>
+                        <th>MENTOR BERTUGAS</th>
+                        <th>STATUS</th>
+                        <th>BUKTI & MATERI</th>
+                        <th style="width: 150px; text-align: center;">AKSI</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @forelse($attendances as $attendance)
+                    <tr>
+                        <td style="color: var(--text-secondary);">{{ $attendances->firstItem() + $loop->index }}</td>
+                        <td style="font-weight: 600; white-space: nowrap;">
+                            {{ $attendance->meeting_date->translatedFormat('l, d M Y') }}
+                        </td>
+                        <td>
+                            {{ $attendance->mentor->name ?? '-' }}
+                            @if((int) $attendance->mentor_id === (int) auth()->id())
+                                <span class="badge" style="margin-left: 6px; font-size: 0.72rem;">Anda</span>
+                            @endif
+                        </td>
+                        <td>
+                            @if($attendance->isSubmitted())
+                                <span class="badge" style="background: rgba(16, 185, 129, 0.12); color: #059669; font-weight: 600;">
+                                    <i class="fas fa-check-circle"></i> Sudah Absen
+                                </span>
+                            @else
+                                <span class="badge" style="background: rgba(245, 158, 11, 0.14); color: #b45309; font-weight: 600;">
+                                    <i class="fas fa-clock"></i> Belum Absen
+                                </span>
+                            @endif
+                        </td>
+                        <td>
+                            @if($attendance->isSubmitted())
+                                <div style="display: flex; flex-wrap: wrap; gap: 6px;">
+                                    @if($attendance->screenshoot_zoom)
+                                        <a href="{{ asset('storage/' . $attendance->screenshoot_zoom) }}" target="_blank" class="badge" style="background: #eff6ff; color: #1d4ed8; text-decoration: none; padding: 4px 9px;">
+                                            <i class="fas fa-image"></i> Zoom
+                                        </a>
+                                    @endif
+                                    @if($attendance->file_materi)
+                                        <a href="{{ asset('storage/' . $attendance->file_materi) }}" target="_blank" class="badge" style="background: #f0fdf4; color: #15803d; text-decoration: none; padding: 4px 9px;">
+                                            <i class="fas fa-file-download"></i> File Materi
+                                        </a>
+                                    @endif
+                                    @if($attendance->link_materi)
+                                        <a href="{{ $attendance->link_materi }}" target="_blank" rel="noopener noreferrer" class="badge" style="background: #f5f3ff; color: #6d28d9; text-decoration: none; padding: 4px 9px;">
+                                            <i class="fas fa-link"></i> Link Materi
+                                        </a>
+                                    @endif
+                                    @if($attendance->link_record_zoom)
+                                        <a href="{{ $attendance->link_record_zoom }}" target="_blank" rel="noopener noreferrer" class="badge" style="background: #fef2f2; color: #b91c1c; text-decoration: none; padding: 4px 9px;">
+                                            <i class="fas fa-video"></i> Record
+                                        </a>
+                                    @endif
+                                </div>
+                            @else
+                                <span style="color: var(--text-secondary); font-size: 0.84rem;">-</span>
+                            @endif
+                        </td>
+                        <td style="text-align: center;">
+                            @if(! $attendance->isSubmitted() && (int) $attendance->mentor_id === (int) auth()->id())
+                                <a href="{{ route('admin-sesi.classrooms.attendances.form', [$classroom->id, $attendance->id]) }}" class="btn-primary" style="background: #f59e0b; padding: 7px 14px; font-size: 0.82rem; text-decoration: none;">
+                                    <i class="fas fa-clipboard-check"></i> Isi Absensi
+                                </a>
+                            @elseif($attendance->isSubmitted())
+                                <span style="color: #059669; font-size: 0.82rem; font-weight: 600;">Selesai</span>
+                            @else
+                                <span style="color: var(--text-secondary); font-size: 0.82rem;">-</span>
+                            @endif
+                        </td>
+                    </tr>
+                    @empty
+                    <tr>
+                        <td colspan="6" style="text-align: center; padding: 28px; color: var(--text-secondary);">
+                            {{ request('attendance_status') ? 'Tidak ada data absensi dengan status tersebut.' : 'Belum ada jadwal absensi pada classroom ini.' }}
+                        </td>
+                    </tr>
+                    @endforelse
+                </tbody>
+            </table>
+        </div>
+
+        @if($attendances->total() > 0)
+            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 16px;">
+                <span style="font-size: 0.84rem; color: var(--text-secondary);">
+                    Menampilkan {{ $attendances->firstItem() }}–{{ $attendances->lastItem() }} dari {{ number_format($attendances->total()) }} pertemuan
+                </span>
+                <div class="classroom-pagination">
+                    {{ $attendances->links() }}
+                </div>
+            </div>
+        @endif
     </div>
 
     <!-- Daftar Mentor -->

@@ -55,6 +55,8 @@ Route::middleware(\App\Http\Middleware\AdminMiddleware::class)->group(function (
     Route::get('/admin-sesi', [\App\Http\Controllers\AdminSesi\DashboardController::class, 'index'])->name('admin-sesi.dashboard');
     Route::get('/admin-sesi/classrooms', [\App\Http\Controllers\AdminSesi\ClassroomController::class, 'index'])->name('admin-sesi.classrooms.index');
     Route::get('/admin-sesi/classrooms/{id}', [\App\Http\Controllers\AdminSesi\ClassroomController::class, 'show'])->name('admin-sesi.classrooms.show');
+    Route::get('/admin-sesi/classrooms/{classroomId}/attendances/{attendanceId}', [\App\Http\Controllers\AdminSesi\ClassroomController::class, 'attendanceForm'])->name('admin-sesi.classrooms.attendances.form');
+    Route::post('/admin-sesi/classrooms/{classroomId}/attendances/{attendanceId}', [\App\Http\Controllers\AdminSesi\ClassroomController::class, 'submitAttendance'])->name('admin-sesi.classrooms.attendances.submit');
 });
 // Public Session Registration (Can be used by anyone to register for a session)
 Route::get('/register-session/{code}', [\App\Http\Controllers\PublicSessionController::class, 'registration'])->name('public.session.registration');
@@ -125,6 +127,14 @@ Route::middleware(AdminMiddleware::class)->group(function () {
         Route::delete('/admin/classrooms/{id}/mentors/{userId}', [\App\Http\Controllers\Admin\ClassroomController::class, 'removeMentor'])->name('admin.classrooms.mentors.destroy');
         Route::post('/admin/classrooms/{id}/students', [\App\Http\Controllers\Admin\ClassroomController::class, 'addStudents'])->name('admin.classrooms.students.store');
         Route::delete('/admin/classrooms/{id}/students/{userId}', [\App\Http\Controllers\Admin\ClassroomController::class, 'removeStudent'])->name('admin.classrooms.students.destroy');
+
+        // Jadwal & Absensi Mentor Classroom (Superadmin)
+        Route::get('/admin/classrooms/{id}/schedule', [\App\Http\Controllers\Admin\ClassroomScheduleController::class, 'edit'])->name('admin.classrooms.schedule.edit');
+        Route::put('/admin/classrooms/{id}/schedule', [\App\Http\Controllers\Admin\ClassroomScheduleController::class, 'update'])->name('admin.classrooms.schedule.update');
+        Route::post('/admin/classrooms/{id}/schedule/generate-today', [\App\Http\Controllers\Admin\ClassroomScheduleController::class, 'generateToday'])->name('admin.classrooms.schedule.generate-today');
+        Route::patch('/admin/classrooms/{classroomId}/attendances/{attendanceId}/mentor', [\App\Http\Controllers\Admin\ClassroomScheduleController::class, 'updateAttendanceMentor'])->name('admin.classrooms.attendances.update-mentor');
+        Route::get('/admin/classrooms/{classroomId}/attendances/{attendanceId}/edit', [\App\Http\Controllers\Admin\ClassroomScheduleController::class, 'editAttendance'])->name('admin.classrooms.attendances.edit');
+        Route::put('/admin/classrooms/{classroomId}/attendances/{attendanceId}', [\App\Http\Controllers\Admin\ClassroomScheduleController::class, 'updateAttendance'])->name('admin.classrooms.attendances.update');
     });
 });
 

@@ -3,12 +3,39 @@ untuk nanti di implementasikan oleh junior programmer
 atau ai model yang lebih murah
 
 Isi planningnya adalah sebagai berikut :
-1. untuk saat ini di dashboard basic dan juga admin sesi itu buat ada 2 menu yang bisa di view yaitu ujian dan classroom ya.
-2. untuk basic itu kan ada grafik performa dan juga quiz tetep ya jangan pidah.
-3. ini cuma ringkas section ujian saat ini jadi menu ujian dan juga class room yananti kalau di click list ujian dan classroom akan muncul.
-4. di new page ya
-
-
-
+1. aku mentor itu ada jadwal untuk absensi gitu ya.
+2. yang setting itu adalah superadmin.
+3. jadi ketika superadmin nge view classroom itu ada button setting jadwal.
+4.aku mau isi field table nya itu adalah ini :
+    - classroom_id
+    - mentor_id
+    - is_sunday
+    - is_monday
+    - is_tuesday
+    - is_wednesday
+    - is_thursday
+    - is_friday
+    - is_saturday
+5. table yang aku define yang diatas itu adalah table master jadwal nya di setiap classroom by default mentor_id adalah mentor utama ya.
+6. terus aku mau ada table transaksi untuk menyimpan data absensi disetiap pertemuan dengan foreignkey ke table diatas, fieldnya adalah :
+    - schedule_id
+    - meeting_date
+    - screenshoot_zoom
+    - file_materi
+    - link_materi
+    - link_record_zoom
+    - mentor_id
+    - classroom_id
+7. nah untuk table transaksi ini aku mau bisa di generate otomatis setiap hari di jam 00:00 untuk semua classroom yang ada, jadi nanti setiap classroom akan punya data absensi pertemuan di table transaksi ini.
+8. untuk generate ini check dulu kalau is nya itu false maka tidak usah digenerate kan.
+9. mentor_id masih bisa diganti selama mentor belum submit absensi, jadi kalau mentor sudah submit absensi maka mentor_id tidak bisa diganti lagi. (yang bisa menggganti mentornya adalah yang udah didaftarkan di classroom_mentor miliki classroom tersebut ya)
+10. yang bisa mengganti mentor adalah superadmin.
+11. di role admin sesi kalau dia ada jadwal di table transaksi nya itu maka nanti ada pemberitahuan di dashboard dan juga di classroom itu ada form untuk absensi yang bisa diisi oleh mentor.
+12. isi form absensi itu adalah :
+    - meeting_date (otomatis terisi sesuai tanggal pertemuan)
+    - screenshoot_zoom (file upload)
+    - file_materi (file upload) (opsional)
+    - link_materi (text input) (opsional)
+untuk file materi dan link materi itu bisa diisi salah satu aja, jadi kalau file materi diisi maka link materi tidak wajib diisi begitu juga sebaliknya.
 Buat tahapan tahapan yang harus dilakukan untuk mengimplementasi fitur ini, jelaskan secara detail
 dengan target  junior programmer atau model yang lebih murah bisa mengerjakan

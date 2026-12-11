@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class Classroom extends Model
 {
@@ -71,5 +72,21 @@ class Classroom extends Model
         return $this->belongsToMany(User::class, 'classroom_student', 'classroom_id', 'user_id')
             ->withTimestamps()
             ->orderBy('users.name');
+    }
+
+    /**
+     * Relasi 1:1 ke master jadwal classroom_schedules.
+     */
+    public function schedule(): HasOne
+    {
+        return $this->hasOne(ClassroomSchedule::class, 'classroom_id');
+    }
+
+    /**
+     * Relasi 1:N ke transaksi absensi classroom_attendances.
+     */
+    public function attendances(): HasMany
+    {
+        return $this->hasMany(ClassroomAttendance::class, 'classroom_id');
     }
 }

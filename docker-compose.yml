@@ -149,6 +149,47 @@ services:
         max-size: "10m"
         max-file: "3"
 
+  # Laravel Scheduler for daily cron tasks (leaderboard reset & daily classroom attendance)
+  scheduler:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: irt_quiz_scheduler
+    restart: unless-stopped
+    command: php -d memory_limit=128M artisan schedule:work
+    env_file:
+      - .env
+    environment:
+      TZ: Asia/Jakarta
+      APP_ENV: production
+      APP_DEBUG: "false"
+      LOG_CHANNEL: daily
+      LOG_LEVEL: warning
+      LOG_DAILY_DAYS: 14
+      DB_HOST: mysql
+      REDIS_HOST: redis
+      CACHE_STORE: redis
+      QUEUE_CONNECTION: redis
+    depends_on:
+      redis:
+        condition: service_healthy
+      mysql:
+        condition: service_healthy
+    volumes:
+      - ./storage:/app/storage
+    deploy:
+      resources:
+        limits:
+          cpus: '0.25'
+          memory: 192M
+        reservations:
+          memory: 64M
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
 volumes:
   redis_data:
   mysql_data:
