@@ -101,6 +101,24 @@ Route::middleware(AdminMiddleware::class)->group(function () {
         Route::get('/admin/report-cards/{id}/print', [\App\Http\Controllers\Admin\ParticipantController::class, 'printReport'])->name('admin.report-cards.print');
         Route::post('/admin/report-cards/{id}/generate-ai-analysis', [\App\Http\Controllers\Admin\ParticipantController::class, 'generateAiAnalysis'])->name('admin.report-cards.generate-ai-analysis');
         Route::get('/admin/report-cards/{id}/ai-analysis-status', [\App\Http\Controllers\Admin\ParticipantController::class, 'aiAnalysisStatus'])->name('admin.report-cards.ai-analysis-status');
+
+        // Modul Classroom
+        Route::get('/admin/classrooms', [\App\Http\Controllers\Admin\ClassroomController::class, 'index'])->name('admin.classrooms.index');
+        Route::get('/admin/classrooms/create', [\App\Http\Controllers\Admin\ClassroomController::class, 'create'])->name('admin.classrooms.create');
+        Route::get('/admin/classrooms/users/search', [\App\Http\Controllers\Admin\ClassroomController::class, 'searchUsers'])->name('admin.classrooms.users.search');
+        Route::post('/admin/classrooms', [\App\Http\Controllers\Admin\ClassroomController::class, 'store'])->name('admin.classrooms.store');
+        Route::get('/admin/classrooms/{id}', [\App\Http\Controllers\Admin\ClassroomController::class, 'show'])->name('admin.classrooms.show');
+        Route::get('/admin/classrooms/{id}/edit', [\App\Http\Controllers\Admin\ClassroomController::class, 'edit'])->name('admin.classrooms.edit');
+        Route::put('/admin/classrooms/{id}', [\App\Http\Controllers\Admin\ClassroomController::class, 'update'])->name('admin.classrooms.update');
+        Route::delete('/admin/classrooms/{id}', [\App\Http\Controllers\Admin\ClassroomController::class, 'destroy'])->name('admin.classrooms.destroy');
+        Route::patch('/admin/classrooms/{id}/toggle-status', [\App\Http\Controllers\Admin\ClassroomController::class, 'toggleStatus'])->name('admin.classrooms.toggle-status');
+
+        // Manajemen Mentor & Siswa di dalam Classroom
+        Route::post('/admin/classrooms/{id}/mentors', [\App\Http\Controllers\Admin\ClassroomController::class, 'addMentors'])->name('admin.classrooms.mentors.store');
+        Route::patch('/admin/classrooms/{id}/mentors/{userId}/priority', [\App\Http\Controllers\Admin\ClassroomController::class, 'setPriorityMentor'])->name('admin.classrooms.mentors.priority');
+        Route::delete('/admin/classrooms/{id}/mentors/{userId}', [\App\Http\Controllers\Admin\ClassroomController::class, 'removeMentor'])->name('admin.classrooms.mentors.destroy');
+        Route::post('/admin/classrooms/{id}/students', [\App\Http\Controllers\Admin\ClassroomController::class, 'addStudents'])->name('admin.classrooms.students.store');
+        Route::delete('/admin/classrooms/{id}/students/{userId}', [\App\Http\Controllers\Admin\ClassroomController::class, 'removeStudent'])->name('admin.classrooms.students.destroy');
     });
 });
 

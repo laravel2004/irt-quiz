@@ -83,6 +83,12 @@
             </li>
             @if(auth()->user()->role === 'superadmin')
             <li class="nav-item">
+                <a href="{{ route('admin.classrooms.index') }}" class="nav-link {{ request()->routeIs('admin.classrooms.*') ? 'active' : '' }}">
+                    <i class="fas fa-chalkboard-teacher"></i>
+                    <span>Classroom</span>
+                </a>
+            </li>
+            <li class="nav-item">
                 <a href="{{ route('admin.participants.index') }}" class="nav-link {{ request()->routeIs('admin.participants.*') ? 'active' : '' }}">
                     <i class="fas fa-users"></i>
                     <span>Manajemen Peserta</span>

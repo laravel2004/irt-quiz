@@ -3,15 +3,18 @@ untuk nanti di implementasikan oleh junior programmer
 atau ai model yang lebih murah
 
 Isi planningnya adalah sebagai berikut :
-1. untuk tipe soal itu kan untuk sekarang kan ada hanya :
-    - pilihan ganda
-    - benar salah
-    - multiple choice
-    - multiple benar / salah
-2. nah aku pengen menambah tipe soal lainnya yaitu essai singkat.
-3. aturan essay singkat itu jawaban harus sama dengan isian kunci jawaban.
-4. tapi kalau hanya huruf yang besar kecil dan juga spasi itu tetep dihitung benar.
-5. tambahkan tipe soal tersebut
+1. aku ingin membuat module baru untuk di /admin itu ya.
+2. untuk module baru ini adalah fitur classroom ya, aku mau dimodule class room ini ada :
+    - nama class
+    - nama user yang sebagai mentor (harus memmiliki role admin sesi)
+    - daftar user yang menjadi siswa di class yang memiliki role basic (peserta ujian)
+    - deskripsi
+    - is_active (boolean)
+3. saat kamu membuat table ini buat 2 table ya yaitu table classroom serta table transaksi yaitu classroom_mentor dan classroom_student
+4. Buat relasi antara table classroom dengan table classroom_mentor dan classroom_student
+5. aku mau di table classroom_mentor itu ada field is_priority true/false untuk menandai mentor utama di class tersebut
+
+
 
 Buat tahapan tahapan yang harus dilakukan untuk mengimplementasi fitur ini, jelaskan secara detail
 dengan target  junior programmer atau model yang lebih murah bisa mengerjakan

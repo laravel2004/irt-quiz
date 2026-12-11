@@ -44,4 +44,17 @@ class User extends Authenticatable
     {
         return $this->hasOne(UserXp::class);
     }
+
+    public function mentoredClassrooms()
+    {
+        return $this->belongsToMany(Classroom::class, 'classroom_mentor', 'user_id', 'classroom_id')
+            ->withPivot('is_priority')
+            ->withTimestamps();
+    }
+
+    public function enrolledClassrooms()
+    {
+        return $this->belongsToMany(Classroom::class, 'classroom_student', 'user_id', 'classroom_id')
+            ->withTimestamps();
+    }
 }
