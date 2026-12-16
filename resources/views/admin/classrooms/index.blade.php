@@ -29,6 +29,10 @@
                 @endif
             </form>
 
+            <a href="{{ route('admin.classrooms.today-schedules.index') }}" class="btn-primary" style="flex-shrink: 0; text-decoration: none; background: #0d9488;">
+                <i class="fas fa-calendar-day"></i> Lihat Jadwal
+            </a>
+
             <a href="{{ route('admin.classrooms.create') }}" class="btn-primary" style="flex-shrink: 0; text-decoration: none;">
                 <i class="fas fa-plus"></i> Tambah Classroom
             </a>

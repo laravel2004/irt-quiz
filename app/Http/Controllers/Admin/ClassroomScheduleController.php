@@ -18,6 +18,170 @@ class ClassroomScheduleController extends Controller
     use ResponseTrait;
 
     /**
+     * Menampilkan seluruh jadwal absensi di semua classroom untuk hari ini (WIB).
+     */
+    public function todaySchedules(Request $request)
+    {
+        $validated = $request->validate([
+            'search' => ['nullable', 'string', 'max:100'],
+            'status' => ['nullable', 'in:pending,submitted'],
+        ]);
+
+        $today = now('Asia/Jakarta');
+        $todayDate = $today->toDateString();
+
+        // Statistik keseluruhan hari ini (semua classroom)
+        $statsQuery = ClassroomAttendance::whereDate('meeting_date', $todayDate);
+        $totalCount = (clone $statsQuery)->count();
+        $submittedCount = (clone $statsQuery)->whereNotNull('submitted_at')->count();
+        $pendingCount = (clone $statsQuery)->whereNull('submitted_at')->count();
+
+        // Query daftar jadwal hari ini dengan relasi classroom, daftar mentor kelas, dan mentor bertugas
+        $query = ClassroomAttendance::with(['classroom.mentors', 'mentor'])
+            ->whereDate('meeting_date', $todayDate);
+
+        if (! empty($validated['search'])) {
+            $search = strtolower(trim($validated['search']));
+            $query->where(function ($q) use ($search) {
+                $q->whereHas('classroom', function ($cq) use ($search) {
+                    $cq->whereRaw('LOWER(name) LIKE ?', ['%' . $search . '%']);
+                })->orWhereHas('mentor', function ($mq) use ($search) {
+                    $mq->whereRaw('LOWER(name) LIKE ?', ['%' . $search . '%']);
+                });
+            });
+        }
+
+        if (! empty($validated['status'])) {
+            if ($validated['status'] === 'submitted') {
+                $query->whereNotNull('submitted_at');
+            } else {
+                $query->whereNull('submitted_at');
+            }
+        }
+
+        // Prioritaskan Belum Absen di atas, lalu urut berdasarkan classroom_id dan id
+        $attendances = $query
+            ->orderByRaw('CASE WHEN submitted_at IS NULL THEN 0 ELSE 1 END')
+            ->orderBy('classroom_id')
+            ->orderBy('id')
+            ->paginate(15)
+            ->withQueryString();
+
+        return view('admin.classrooms.today_schedules', compact(
+            'today',
+            'attendances',
+            'totalCount',
+            'submittedCount',
+            'pendingCount'
+        ));
+    }
+
+    /**
+     * Mengedit jadwal absensi yang BELUM disubmit (ubah mentor bertugas & tanggal pertemuan).
+     */
+    public function updatePendingAttendance(Request $request, int $classroomId, int $attendanceId)
+    {
+        $classroom = Classroom::find($classroomId);
+        if (! $classroom) {
+            return $this->errorResponse('Classroom tidak ditemukan.', 404);
+        }
+
+        $attendance = ClassroomAttendance::where('id', $attendanceId)
+            ->where('classroom_id', $classroom->id)
+            ->first();
+
+        if (! $attendance) {
+            return $this->errorResponse('Data jadwal absensi tidak ditemukan.', 404);
+        }
+
+        if ($attendance->isSubmitted()) {
+            return $this->errorResponse('Jadwal absensi sudah disubmit. Gunakan halaman Edit Absensi untuk mengubah bukti & materi.', 422);
+        }
+
+        $validator = Validator::make($request->all(), [
+            'mentor_id' => [
+                'nullable',
+                'integer',
+                Rule::exists('classroom_mentor', 'user_id')->where(fn ($q) => $q->where('classroom_id', $classroom->id)),
+            ],
+            'meeting_date' => ['required', 'date_format:Y-m-d'],
+        ], [
+            'mentor_id.exists' => 'Mentor harus merupakan mentor yang terdaftar di classroom ini.',
+            'meeting_date.required' => 'Tanggal pertemuan wajib diisi.',
+            'meeting_date.date_format' => 'Format tanggal pertemuan harus YYYY-MM-DD.',
+        ]);
+
+        if ($validator->fails()) {
+            return $this->validationResponse($validator->errors());
+        }
+
+        $targetDate = $request->input('meeting_date');
+
+        // Cek duplikasi tanggal untuk schedule_id yang sama (menggunakan whereDate agar konsisten di MySQL & SQLite)
+        $duplicateExists = ClassroomAttendance::where('schedule_id', $attendance->schedule_id)
+            ->whereDate('meeting_date', $targetDate)
+            ->where('id', '!=', $attendance->id)
+            ->exists();
+
+        if ($duplicateExists) {
+            return $this->errorResponse('Sudah terdapat jadwal absensi untuk classroom ini pada tanggal tersebut.', 422);
+        }
+
+        $attendance->update([
+            'mentor_id' => $request->filled('mentor_id') ? (int) $request->input('mentor_id') : null,
+            'meeting_date' => $targetDate,
+        ]);
+
+        return $this->successResponse(
+            $attendance->fresh(['mentor', 'classroom']),
+            'Jadwal absensi berhasil diperbarui.'
+        );
+    }
+
+    /**
+     * Menghapus jadwal absensi (baik belum absen maupun sudah absen) beserta file upload terkait jika ada.
+     */
+    public function destroyAttendance(Request $request, int $classroomId, int $attendanceId)
+    {
+        $classroom = Classroom::find($classroomId);
+        if (! $classroom) {
+            if ($request->ajax() || $request->wantsJson()) {
+                return $this->errorResponse('Classroom tidak ditemukan.', 404);
+            }
+
+            return redirect()->route('admin.classrooms.today-schedules.index')->with('error', 'Classroom tidak ditemukan.');
+        }
+
+        $attendance = ClassroomAttendance::where('id', $attendanceId)
+            ->where('classroom_id', $classroom->id)
+            ->first();
+
+        if (! $attendance) {
+            if ($request->ajax() || $request->wantsJson()) {
+                return $this->errorResponse('Data jadwal absensi tidak ditemukan.', 404);
+            }
+
+            return redirect()->route('admin.classrooms.today-schedules.index')->with('error', 'Data jadwal absensi tidak ditemukan.');
+        }
+
+        // Bersihkan file di storage public agar tidak meninggalkan file yatim
+        if ($attendance->screenshoot_zoom) {
+            Storage::disk('public')->delete($attendance->screenshoot_zoom);
+        }
+        if ($attendance->file_materi) {
+            Storage::disk('public')->delete($attendance->file_materi);
+        }
+
+        $attendance->delete();
+
+        if ($request->ajax() || $request->wantsJson()) {
+            return $this->successResponse(null, 'Jadwal absensi berhasil dihapus.');
+        }
+
+        return back()->with('success', 'Jadwal absensi berhasil dihapus.');
+    }
+
+    /**
      * Menampilkan halaman Setting Jadwal & Riwayat Transaksi Absensi Classroom (New Page).
      */
     public function edit(Request $request, int $id)
@@ -189,12 +353,17 @@ class ClassroomScheduleController extends Controller
     /**
      * Halaman edit data upload & link absensi mentor yang sudah disubmit (khusus Superadmin).
      */
-    public function editAttendance(int $classroomId, int $attendanceId)
+    public function editAttendance(Request $request, int $classroomId, int $attendanceId)
     {
         $classroom = Classroom::find($classroomId);
         if (! $classroom) {
             return redirect()->route('admin.classrooms.index')->with('error', 'Classroom tidak ditemukan.');
         }
+
+        $redirectTo = $request->query('redirect_to') === 'today_schedules' ? 'today_schedules' : 'schedule';
+        $fallbackRoute = $redirectTo === 'today_schedules'
+            ? route('admin.classrooms.today-schedules.index')
+            : route('admin.classrooms.schedule.edit', $classroom->id);
 
         $attendance = ClassroomAttendance::with('mentor')
             ->where('id', $attendanceId)
@@ -202,18 +371,16 @@ class ClassroomScheduleController extends Controller
             ->first();
 
         if (! $attendance) {
-            return redirect()
-                ->route('admin.classrooms.schedule.edit', $classroom->id)
+            return redirect($fallbackRoute)
                 ->with('error', 'Data absensi pertemuan tidak ditemukan.');
         }
 
         if (! $attendance->isSubmitted()) {
-            return redirect()
-                ->route('admin.classrooms.schedule.edit', $classroom->id)
+            return redirect($fallbackRoute)
                 ->with('error', 'Absensi ini belum disubmit oleh mentor sehingga belum dapat diedit.');
         }
 
-        return view('admin.classrooms.attendance_edit', compact('classroom', 'attendance'));
+        return view('admin.classrooms.attendance_edit', compact('classroom', 'attendance', 'redirectTo'));
     }
 
     /**
@@ -296,8 +463,11 @@ class ClassroomScheduleController extends Controller
 
         $attendance->update($updateData);
 
-        return redirect()
-            ->route('admin.classrooms.schedule.edit', $classroom->id)
+        $redirectUrl = $request->input('redirect_to') === 'today_schedules'
+            ? route('admin.classrooms.today-schedules.index')
+            : route('admin.classrooms.schedule.edit', $classroom->id);
+
+        return redirect($redirectUrl)
             ->with('success', 'Data absensi pertemuan tanggal '.$attendance->meeting_date->format('d M Y').' berhasil diperbarui.');
     }
 }

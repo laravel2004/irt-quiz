@@ -3,11 +3,10 @@ untuk nanti di implementasikan oleh junior programmer
 atau ai model yang lebih murah
 
 Isi planningnya adalah sebagai berikut :
-1. lihat di bagian ini http://127.0.0.1:8000/admin/participants.
-2. untuk superadmin itu khusus list yang memiliki role admin sesi tambahkan action presensi.
-3. ketika di click disitu ada list absensi dia disemua classroom.
-4. ada filter start_date dan end_date untuk menampilkan absensi sesuai dengan tanggal yang diinginkan.
-5. yang ditampilkan list nya itu dari mulai data yang terbaru
+1. lihat dibagian ini http://localhost:8000/admin/classrooms
+2. aku mau tambahkan 1 action di samping tambah classroom yaitu lihat jadwal.
+3. nah itu menampilkan semua jadwal absensi di semua classroom untuk hari ini.
+4. disitu superadmin bisa edit dan juga delete ya
 
 Buat tahapan tahapan yang harus dilakukan untuk mengimplementasi fitur ini, jelaskan secara detail
 dengan target  junior programmer atau model yang lebih murah bisa mengerjakan

@@ -4,10 +4,19 @@
 @section('header_title', 'Edit Absensi Mentor')
 
 @section('content')
+@php
+    $isFromTodaySchedules = ($redirectTo ?? request('redirect_to')) === 'today_schedules';
+    $backUrl = $isFromTodaySchedules
+        ? route('admin.classrooms.today-schedules.index')
+        : route('admin.classrooms.schedule.edit', $classroom->id);
+    $backLabel = $isFromTodaySchedules
+        ? 'Kembali ke Jadwal Absensi Hari Ini'
+        : 'Kembali ke Jadwal & Absensi';
+@endphp
 <div style="max-width: 820px; margin: 0 auto;">
     <div style="margin-bottom: 20px;">
-        <a href="{{ route('admin.classrooms.schedule.edit', $classroom->id) }}" class="btn-primary" style="background: #ffffff; color: var(--text-primary); border: 1px solid var(--glass-border); text-decoration: none; padding: 10px 16px;">
-            <i class="fas fa-arrow-left"></i> Kembali ke Jadwal & Absensi
+        <a href="{{ $backUrl }}" class="btn-primary" style="background: #ffffff; color: var(--text-primary); border: 1px solid var(--glass-border); text-decoration: none; padding: 10px 16px;">
+            <i class="fas fa-arrow-left"></i> {{ $backLabel }}
         </a>
     </div>
 
@@ -49,6 +58,7 @@
         <form action="{{ route('admin.classrooms.attendances.update', [$classroom->id, $attendance->id]) }}" method="POST" enctype="multipart/form-data">
             @csrf
             @method('PUT')
+            <input type="hidden" name="redirect_to" value="{{ $isFromTodaySchedules ? 'today_schedules' : 'schedule' }}">
 
             <!-- Screenshot Zoom -->
             <div class="form-group">
@@ -122,7 +132,7 @@
             </div>
 
             <div style="display: flex; justify-content: flex-end; gap: 12px; margin-top: 24px;">
-                <a href="{{ route('admin.classrooms.schedule.edit', $classroom->id) }}" class="btn-primary" style="background: #ffffff; border: 1px solid var(--glass-border); color: var(--text-secondary); text-decoration: none;">
+                <a href="{{ $backUrl }}" class="btn-primary" style="background: #ffffff; border: 1px solid var(--glass-border); color: var(--text-secondary); text-decoration: none;">
                     Batal
                 </a>
                 <button type="submit" class="btn-primary">

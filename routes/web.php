@@ -118,6 +118,7 @@ Route::middleware(AdminMiddleware::class)->group(function () {
         Route::get('/admin/classrooms', [\App\Http\Controllers\Admin\ClassroomController::class, 'index'])->name('admin.classrooms.index');
         Route::get('/admin/classrooms/create', [\App\Http\Controllers\Admin\ClassroomController::class, 'create'])->name('admin.classrooms.create');
         Route::get('/admin/classrooms/users/search', [\App\Http\Controllers\Admin\ClassroomController::class, 'searchUsers'])->name('admin.classrooms.users.search');
+        Route::get('/admin/classrooms/today-schedules', [\App\Http\Controllers\Admin\ClassroomScheduleController::class, 'todaySchedules'])->name('admin.classrooms.today-schedules.index');
         Route::post('/admin/classrooms', [\App\Http\Controllers\Admin\ClassroomController::class, 'store'])->name('admin.classrooms.store');
         Route::get('/admin/classrooms/{id}', [\App\Http\Controllers\Admin\ClassroomController::class, 'show'])->name('admin.classrooms.show');
         Route::get('/admin/classrooms/{id}/edit', [\App\Http\Controllers\Admin\ClassroomController::class, 'edit'])->name('admin.classrooms.edit');
@@ -139,6 +140,8 @@ Route::middleware(AdminMiddleware::class)->group(function () {
         Route::patch('/admin/classrooms/{classroomId}/attendances/{attendanceId}/mentor', [\App\Http\Controllers\Admin\ClassroomScheduleController::class, 'updateAttendanceMentor'])->name('admin.classrooms.attendances.update-mentor');
         Route::get('/admin/classrooms/{classroomId}/attendances/{attendanceId}/edit', [\App\Http\Controllers\Admin\ClassroomScheduleController::class, 'editAttendance'])->name('admin.classrooms.attendances.edit');
         Route::put('/admin/classrooms/{classroomId}/attendances/{attendanceId}', [\App\Http\Controllers\Admin\ClassroomScheduleController::class, 'updateAttendance'])->name('admin.classrooms.attendances.update');
+        Route::patch('/admin/classrooms/{classroomId}/attendances/{attendanceId}/pending', [\App\Http\Controllers\Admin\ClassroomScheduleController::class, 'updatePendingAttendance'])->name('admin.classrooms.attendances.update-pending');
+        Route::delete('/admin/classrooms/{classroomId}/attendances/{attendanceId}', [\App\Http\Controllers\Admin\ClassroomScheduleController::class, 'destroyAttendance'])->name('admin.classrooms.attendances.destroy');
     });
 });
 
