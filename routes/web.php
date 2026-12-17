@@ -103,6 +103,7 @@ Route::middleware(AdminMiddleware::class)->group(function () {
         
         // Presensi Mentor (khusus role admin_sesi)
         Route::get('/admin/participants/{id}/attendances', [\App\Http\Controllers\Admin\ParticipantController::class, 'attendances'])->name('admin.participants.attendances');
+        Route::get('/admin/participants/{id}/attendances/export', [\App\Http\Controllers\Admin\ParticipantController::class, 'exportAttendances'])->name('admin.participants.attendances.export');
 
         // Cetak Raport
         Route::get('/admin/participants/{id}/report-sessions', [\App\Http\Controllers\Admin\ParticipantController::class, 'getReportSessions'])->name('admin.participants.report-sessions');

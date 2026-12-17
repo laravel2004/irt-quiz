@@ -14,6 +14,8 @@ use App\Models\ExamSessionParticipant;
 use App\Models\ReportCard;
 use App\Jobs\GenerateReportCardJob;
 use App\Jobs\GenerateReportCardAiAnalysisJob;
+use App\Services\MentorAttendanceExportService;
+use Illuminate\Database\Eloquent\Builder;
 
 class ParticipantController extends Controller
 {
@@ -400,52 +402,16 @@ class ParticipantController extends Controller
      */
     public function attendances(Request $request, int $id)
     {
-        $mentor = User::findOrFail($id);
-
-        if ($mentor->role !== 'admin_sesi') {
-            abort(404, 'Riwayat presensi hanya tersedia untuk user dengan role Admin Sesi.');
-        }
-
-        $validated = $request->validate([
-            'start_date' => ['nullable', 'date'],
-            'end_date' => ['nullable', 'date', 'after_or_equal:start_date'],
-            'status' => ['nullable', 'in:submitted,pending'],
-            'classroom_id' => ['nullable', 'integer', 'exists:classrooms,id'],
-        ], [
-            'start_date.date' => 'Format tanggal mulai tidak valid.',
-            'end_date.date' => 'Format tanggal akhir tidak valid.',
-            'end_date.after_or_equal' => 'Tanggal akhir tidak boleh lebih kecil dari tanggal mulai.',
-        ]);
-
-        $query = ClassroomAttendance::with('classroom')
-            ->where('mentor_id', $mentor->id);
-
-        if (! empty($validated['start_date'])) {
-            $query->whereDate('meeting_date', '>=', $validated['start_date']);
-        }
-
-        if (! empty($validated['end_date'])) {
-            $query->whereDate('meeting_date', '<=', $validated['end_date']);
-        }
-
-        if (! empty($validated['classroom_id'])) {
-            $query->where('classroom_id', (int) $validated['classroom_id']);
-        }
-
-        if (! empty($validated['status'])) {
-            if ($validated['status'] === 'submitted') {
-                $query->whereNotNull('submitted_at');
-            } else {
-                $query->whereNull('submitted_at');
-            }
-        }
+        $mentor = $this->findMentorOrAbort($id);
+        $validated = $this->validateAttendanceFilters($request);
+        $query = $this->buildMentorAttendancesQuery($mentor, $validated);
 
         // Hitung ringkasan statistik sesuai filter yang aktif
         $totalCount = (clone $query)->count();
         $submittedCount = (clone $query)->whereNotNull('submitted_at')->count();
         $pendingCount = (clone $query)->whereNull('submitted_at')->count();
 
-        // Urutkan dari data terbaru paling atas
+        // Urutkan dari data terbaru paling atas (dengan pagination 15/halaman)
         $attendances = $query
             ->orderByDesc('meeting_date')
             ->orderByDesc('submitted_at')
@@ -470,5 +436,100 @@ class ParticipantController extends Controller
             'submittedCount',
             'pendingCount'
         ));
+    }
+
+    /**
+     * Export seluruh riwayat presensi mentor sesuai filter yang diterapkan (TANPA pagination)
+     * dalam format Excel (.xlsx) atau CSV (.csv).
+     */
+    public function exportAttendances(Request $request, int $id, MentorAttendanceExportService $exportService)
+    {
+        $mentor = $this->findMentorOrAbort($id);
+        $validated = $this->validateAttendanceFilters($request, [
+            'format' => ['nullable', 'in:csv,xlsx'],
+        ]);
+
+        // Ambil SEMUA data sesuai filter TANPA pagination, urut terbaru paling atas
+        $attendances = $this->buildMentorAttendancesQuery($mentor, $validated)
+            ->orderByDesc('meeting_date')
+            ->orderByDesc('submitted_at')
+            ->orderByDesc('id')
+            ->get();
+
+        $format = $validated['format'] ?? 'csv';
+
+        if ($format === 'xlsx') {
+            return $exportService->exportXlsx($mentor, $attendances, $validated);
+        }
+
+        return $exportService->exportCsv($mentor, $attendances, $validated);
+    }
+
+    /**
+     * Cari user berdasarkan ID dan pastikan ber-role admin_sesi (mentor).
+     */
+    private function findMentorOrAbort(int $id): User
+    {
+        $mentor = User::findOrFail($id);
+
+        if ($mentor->role !== 'admin_sesi') {
+            abort(404, 'Riwayat presensi hanya tersedia untuk user dengan role Admin Sesi.');
+        }
+
+        return $mentor;
+    }
+
+    /**
+     * Validasi parameter filter riwayat presensi mentor.
+     *
+     * @param  array<string, mixed>  $extraRules
+     * @return array<string, mixed>
+     */
+    private function validateAttendanceFilters(Request $request, array $extraRules = []): array
+    {
+        return $request->validate(array_merge([
+            'start_date' => ['nullable', 'date'],
+            'end_date' => ['nullable', 'date', 'after_or_equal:start_date'],
+            'status' => ['nullable', 'in:submitted,pending'],
+            'classroom_id' => ['nullable', 'integer', 'exists:classrooms,id'],
+        ], $extraRules), [
+            'start_date.date' => 'Format tanggal mulai tidak valid.',
+            'end_date.date' => 'Format tanggal akhir tidak valid.',
+            'end_date.after_or_equal' => 'Tanggal akhir tidak boleh lebih kecil dari tanggal mulai.',
+            'format.in' => 'Format export harus berupa csv atau xlsx.',
+        ]);
+    }
+
+    /**
+     * Bangun query dasar ClassroomAttendance milik mentor dengan seluruh filter aktif.
+     *
+     * @param  array<string, mixed>  $filters
+     */
+    private function buildMentorAttendancesQuery(User $mentor, array $filters): Builder
+    {
+        $query = ClassroomAttendance::with('classroom')
+            ->where('mentor_id', $mentor->id);
+
+        if (! empty($filters['start_date'])) {
+            $query->whereDate('meeting_date', '>=', $filters['start_date']);
+        }
+
+        if (! empty($filters['end_date'])) {
+            $query->whereDate('meeting_date', '<=', $filters['end_date']);
+        }
+
+        if (! empty($filters['classroom_id'])) {
+            $query->where('classroom_id', (int) $filters['classroom_id']);
+        }
+
+        if (! empty($filters['status'])) {
+            if ($filters['status'] === 'submitted') {
+                $query->whereNotNull('submitted_at');
+            } else {
+                $query->whereNull('submitted_at');
+            }
+        }
+
+        return $query;
     }
 }

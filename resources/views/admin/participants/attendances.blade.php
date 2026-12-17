@@ -56,12 +56,32 @@
 </div>
 
 <!-- Filter & Daftar Presensi di Semua Classroom -->
+@php
+    $activeExportFilters = array_filter(
+        request()->only(['start_date', 'end_date', 'classroom_id', 'status']),
+        fn ($value) => filled($value)
+    );
+@endphp
 <div class="glass animate-fade-in" style="padding: 28px;">
-    <div style="margin-bottom: 20px;">
-        <h3 style="font-family: 'Outfit', sans-serif; margin-bottom: 4px;">Daftar Presensi di Semua Classroom</h3>
-        <p style="color: var(--text-secondary); font-size: 0.88rem; margin: 0;">
-            Diurutkan mulai dari tanggal pertemuan terbaru. Gunakan filter tanggal untuk menyaring periode tertentu.
-        </p>
+    <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; margin-bottom: 20px;">
+        <div>
+            <h3 style="font-family: 'Outfit', sans-serif; margin-bottom: 4px;">Daftar Presensi di Semua Classroom</h3>
+            <p style="color: var(--text-secondary); font-size: 0.88rem; margin: 0;">
+                Diurutkan mulai dari tanggal pertemuan terbaru. Gunakan filter tanggal untuk menyaring periode tertentu.
+            </p>
+        </div>
+        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+            <a href="{{ route('admin.participants.attendances.export', array_merge(['id' => $mentor->id, 'format' => 'xlsx'], $activeExportFilters)) }}"
+               class="btn-primary"
+               style="background: #059669; color: #ffffff; text-decoration: none; padding: 9px 14px; font-size: 0.85rem;">
+                <i class="fas fa-file-excel"></i> Export Excel
+            </a>
+            <a href="{{ route('admin.participants.attendances.export', array_merge(['id' => $mentor->id, 'format' => 'csv'], $activeExportFilters)) }}"
+               class="btn-primary"
+               style="background: #ffffff; color: #0f766e; border: 1px solid #0f766e; text-decoration: none; padding: 9px 14px; font-size: 0.85rem;">
+                <i class="fas fa-file-csv"></i> Export CSV
+            </a>
+        </div>
     </div>
 
     <form method="GET" action="{{ route('admin.participants.attendances', $mentor->id) }}" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; align-items: end; padding: 16px; border-radius: 12px; background: #f8fafc; border: 1px solid var(--glass-border); margin-bottom: 24px;">
