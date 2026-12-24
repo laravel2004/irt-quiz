@@ -3,9 +3,15 @@ untuk nanti di implementasikan oleh junior programmer
 atau ai model yang lebih murah
 
 Isi planningnya adalah sebagai berikut :
-1. untuk form edit dan create di classroom tambahkan jumlah pertemuan ya dan tampilkan di list nya juga.
-2. nanti kalau presensi di generate otomatis di kurangi 1 ya.
-3. tapi nanti kalau transaction presensi di hapus otomatis nambah 1 gitu ya
+1. lihat di bagian ini http://localhost:8000/admin/classrooms.
+2. aku mau ada action export csv dan excel.
+3. nanti kalau di click muncul modal pilih filter tanggal mulai dan akhir nya.
+4. lihat dulu excel nya itu kayak example.xlsx itu.
+5. ke bawah ada tanggal kebawah sesuai filter
+6. kesamping ada nama mentor nya.
+7. isian nya itu classroom yang presensi, kalau 1 hari lebih dari 1 kasih (,) ya.
+terus di bagian bawah sendiri itu ada total pertemuan nya ya
+8. kasih warna hijau kalau udah presensi dan kasih warna kuning kalau ada jadwal tapi belum presensi
 
 Buat tahapan tahapan yang harus dilakukan untuk mengimplementasi fitur ini, jelaskan secara detail
 dengan target  junior programmer atau model yang lebih murah bisa mengerjakan

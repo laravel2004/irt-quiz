@@ -120,6 +120,7 @@ Route::middleware(AdminMiddleware::class)->group(function () {
         Route::get('/admin/classrooms/create', [\App\Http\Controllers\Admin\ClassroomController::class, 'create'])->name('admin.classrooms.create');
         Route::get('/admin/classrooms/users/search', [\App\Http\Controllers\Admin\ClassroomController::class, 'searchUsers'])->name('admin.classrooms.users.search');
         Route::get('/admin/classrooms/today-schedules', [\App\Http\Controllers\Admin\ClassroomScheduleController::class, 'todaySchedules'])->name('admin.classrooms.today-schedules.index');
+        Route::get('/admin/classrooms/attendances/export', [\App\Http\Controllers\Admin\ClassroomScheduleController::class, 'exportRecap'])->name('admin.classrooms.attendances.export');
         Route::post('/admin/classrooms', [\App\Http\Controllers\Admin\ClassroomController::class, 'store'])->name('admin.classrooms.store');
         Route::get('/admin/classrooms/{id}', [\App\Http\Controllers\Admin\ClassroomController::class, 'show'])->name('admin.classrooms.show');
         Route::get('/admin/classrooms/{id}/edit', [\App\Http\Controllers\Admin\ClassroomController::class, 'edit'])->name('admin.classrooms.edit');

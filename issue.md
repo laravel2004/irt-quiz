@@ -1,86 +1,95 @@
-# Rencana Implementasi: Fitur Jumlah Pertemuan Classroom (Auto-Decrement Saat Generate & Auto-Increment Saat Hapus Transaksi Presensi)
+# Rencana Implementasi: Export Rekap Presensi Classroom (Format Matriks Excel & CSV) di `/admin/classrooms`
 
-Dokumen ini disusun sebagai panduan spesifikasi teknis dan implementasi langkah-demi-langkah bagi **Junior Programmer** atau **Model AI (Cost-effective / Budget AI)** untuk menambahkan fitur **Jumlah Pertemuan (`total_meetings`)** pada modul Classroom dengan aturan:
-1. Pada form **Create Classroom** (`GET /admin/classrooms/create`) dan **Edit Classroom** (`GET /admin/classrooms/{id}/edit`), tambahkan input **Jumlah Pertemuan**, serta tampilkan jumlah pertemuan tersebut pada **Daftar Classroom** (`/admin/classrooms`), **Detail Classroom** (`/admin/classrooms/{id}`), dan **Halaman Setting Jadwal** (`/admin/classrooms/{id}/schedule`).
-2. Setiap kali **transaksi presensi (`classroom_attendances`) berhasil di-generate** (baik lewat command harian `classroom:generate-daily-attendances` maupun tombol manual **Generate Absensi Hari Ini**), nilai `total_meetings` pada classroom tersebut **otomatis berkurang 1 (`-1`)**.
-3. Setiap kali **transaksi presensi dihapus** (`DELETE /admin/classrooms/{classroomId}/attendances/{attendanceId}` — baik berstatus *Belum Absen* maupun *Sudah Absen*), nilai `total_meetings` pada classroom tersebut **otomatis bertambah 1 (`+1`)**.
+Dokumen ini disusun sebagai panduan spesifikasi teknis dan implementasi langkah-demi-langkah bagi **Junior Programmer** atau **Model AI (Cost-effective / Budget AI)** untuk menambahkan fitur **Export Rekap Presensi Mentor (Excel `.xlsx` dan CSV `.csv`)** pada halaman Daftar Classroom (`GET /admin/classrooms`, contoh: `http://localhost:8000/admin/classrooms`).
+
+Format file export mengikuti layout matriks referensi di `example.xlsx`:
+- **Ke bawah (baris):** Seluruh tanggal dalam rentang filter (`start_date` s/d `end_date`), lengkap dengan nama hari (`Senin`, `Selasa`, dst.) dan tanggal (`YYYY-MM-DD`).
+- **Ke samping (kolom):** Nama seluruh mentor (`role = 'admin_sesi'`).
+- **Isi sel:** Nama classroom yang dijadwalkan/presensi untuk mentor pada tanggal tersebut. Jika dalam 1 hari seorang mentor memiliki lebih dari 1 classroom, pisahkan dengan tanda koma dan spasi (`, `), contoh: `Kelas Matematika, Kelas Fisika`.
+- **Pewarnaan sel di Excel (`.xlsx`):**
+  - **Hijau (`#BBF7D0`, teks `#166534`)**: Seluruh transaksi presensi pada hari & mentor tersebut **sudah presensi** (`submitted_at !== null`).
+  - **Kuning (`#FEF08A`, teks `#854D0E`)**: Ada jadwal presensi (`classroom_attendances`), tetapi **belum presensi** (`submitted_at === null`), termasuk jika ada 2 kelas di hari yang sama dan salah satunya masih belum presensi.
+  - **Putih / Polos**: Tidak ada jadwal/transaksi presensi pada tanggal tersebut.
+- **Baris paling bawah sendiri:** `TOTAL PERTEMUAN` berisi jumlah total pertemuan yang **sudah presensi (`submitted_at !== null`)** per mentor dalam rentang tanggal filter.
 
 > **Catatan Penting (WAJIB DIBACA SEBELUM MULAI):**
-> 1. **Kolom `total_meetings` WAJIB `UNSIGNED INTEGER NULL` (`nullable`, default `NULL`):**
->    - **Alasan Kritis:** Classroom lama di production dan seluruh 37 automated test eksisting membuat classroom tanpa mengisi `total_meetings`. Jika kolom dibuat `NOT NULL DEFAULT 0` dan generate diblokir saat `0`, seluruh classroom lama & test eksisting akan gagal men-generate presensi!
->    - **Aturan Nilai:**
->      - `NULL` = **Tidak dibatasi / belum diatur**: presensi tetap bisa di-generate tanpa mengurangi apa pun, dan saat transaksi dihapus tetap `NULL` (tidak berubah menjadi `1`).
->      - `>= 1` (misal `12`, `1`) = **Kuota aktif**: saat presensi berhasil di-generate otomatis berkurang 1 (`-1`), dan saat transaksi presensi dihapus otomatis bertambah 1 (`+1`).
->      - `0` = **Kuota habis**: presensi **TIDAK BOLEH** di-generate lagi (tidak boleh menjadi minus `-1`!). Jika salah satu transaksi presensi dihapus saat `0`, otomatis bertambah kembali menjadi `1`.
-> 2. **Kepatuhan Standar Skema MySQL (1NF):**
->    - Tambahkan 1 kolom skalar `unsignedInteger('total_meetings')->nullable()` pada tabel `classrooms`. Tidak ada kolom `JSON` atau array.
-> 3. **WAJIB Atomic & Aman dari Race Condition (`DB::transaction`):**
->    - **Saat Generate (`ClassroomAttendanceGeneratorService::generateForSchedule`):** Proses cek kuota, cek duplikasi tanggal, `ClassroomAttendance::create()`, dan `decrement('total_meetings', 1)` **WAJIB** berada di dalam satu `DB::transaction` dengan `lockForUpdate()` pada row `classrooms`.
->      - Jika transaksi absensi untuk tanggal tersebut **sudah ada** (duplikat / idempotent) atau gagal `UniqueConstraintViolationException`, `total_meetings` **TIDAK BOLEH** berkurang!
->    - **Saat Hapus Transaksi (`ClassroomScheduleController::destroyAttendance`):** Proses hapus row `classroom_attendances` dan `increment('total_meetings', 1)` **WAJIB** berada di dalam satu `DB::transaction`, dan hanya melakukan `increment` jika `$deletedRows > 0` (mencegah *double increment* jika request hapus dikirim 2 kali secara bersamaan).
-> 4. **Hati-hati Nilai `0` di JavaScript & PHP:**
->    - Di JavaScript (`_form.blade.php`), **JANGAN** menulis `Number(val) || null` karena `Number("0") || null` akan mengubah angka `0` menjadi `null`! Gunakan `raw === '' ? null : Number(raw)`.
->    - Di PHP (`ClassroomController`), **JANGAN** menulis `empty($val)` karena `empty("0")` bernilai `true`! Cek secara eksplisit `$raw === null || $raw === ''`.
-> 5. **Kompatibilitas Backward di `ClassroomController::update()`:**
->    - Hanya perbarui `total_meetings` jika `$request->exists('total_meetings')`, agar test/caller API lama yang tidak mengirim key `total_meetings` tidak menghapus kuota pertemuan yang sudah ada.
-> 6. **JANGAN Lupa `colspan="7"` di `index.blade.php`:**
->    - Menambahkan 1 kolom baru (`PERTEMUAN`) pada tabel daftar classroom mengubah total kolom dari `6` menjadi `7`. Pastikan baris `@empty` di `index.blade.php` ikut diubah menjadi `<td colspan="7" ...>`.
-> 7. **TIDAK PERLU Route Baru & TIDAK PERLU Package Baru.**
+> 1. **Tidak diperlukan migration database baru & TIDAK PERLU install package Composer baru.**
+>    - Project sudah memiliki `App\Services\SimpleXlsxBuilder` (pure PHP + `zlib`, tanpa `ext-zip`, aman di Laravel 13 & container `memory_limit = 128M`).
+>    - **WAJIB** menjaga method lama `SimpleXlsxBuilder::build()` tetap **100% backward compatible** (style index `0` dan `1` tidak boleh berubah!) agar export presensi per mentor (`MentorAttendanceExportService` & `AdminMentorAttendanceExportTest`) tetap berjalan normal.
+> 2. **Sumber Data:** Seluruh data jadwal/presensi berasal dari tabel `classroom_attendances` (bukan generate jadwal fiktif dari `classroom_schedules`), karena transaksi yang dihapus, dipindah tanggal, atau diganti mentornya sudah tercermin akurat di `classroom_attendances` — persis seperti struktur `example.xlsx`.
+> 3. **Kompatibilitas MySQL & SQLite (Test):** Filter tanggal **WAJIB** menggunakan `whereDate('meeting_date', '>=', $startDate)` dan `whereDate('meeting_date', '<=', $endDate)` — **JANGAN** gunakan `whereBetween('meeting_date', ...)` karena SQLite menyimpan kolom `date` dengan akhiran `00:00:00`.
+> 4. **Urutan Route di `routes/web.php`:** Route `GET /admin/classrooms/attendances/export` **WAJIB** didaftarkan **SEBELUM** route wildcard `GET /admin/classrooms/{id}` agar tidak pernah tertangkap sebagai parameter `{id}`.
+> 5. **Aturan Merge Cell Valid di OOXML (`.xlsx`):**
+>    - Di Excel, tag `<mergeCells>` **WAJIB** diletakkan tepat setelah `</sheetData>` di dalam `<worksheet>`.
+>    - **DILARANG** membuat merge 1 sel tunggal seperti `C1:C1` (Excel akan menampilkan peringatan *"We found a problem with some content"*!). Hanya merge header `Nama Mentor` (`C1:{lastCol}1`) jika jumlah mentor **`>= 2`**.
+> 6. **Batas Rentang Tanggal:** Validasi `end_date >= start_date` dan maksimal **366 hari** agar export tetap ringan dan aman dari batas memori server.
+> 7. **Nama Hari Statis Bahasa Indonesia:** Gunakan konstanta array `DAY_NAMES` berdasarkan `$date->dayOfWeek` (`0 => Minggu .. 6 => Sabtu`), jangan bergantung pada locale sistem operasi agar selalu tampil dalam Bahasa Indonesia (`Senin`, `Selasa`, dst.) di Mac, Windows, maupun Docker Linux.
 
 ---
 
 ## 1. Ringkasan & Spesifikasi Fitur
 
 ### 1.1. Alur Pengguna (Superadmin)
-1. **Create Classroom (`GET /admin/classrooms/create` & `POST /admin/classrooms`):**
-   - Superadmin mengisi Nama Class, Deskripsi, **Jumlah Pertemuan** (opsional, angka bulat `>= 0`, misal `12`), Jadwal Jam Kelas, Status Aktif, Mentor, dan Siswa.
-   - Setelah disimpan, `classrooms.total_meetings` tersimpan sesuai input (`12`, `0`, atau `null` jika dikosongkan).
-2. **List Classroom (`GET /admin/classrooms`):**
-   - Tabel daftar classroom memiliki kolom **PERTEMUAN** (di antara kolom `SISWA` dan `STATUS`):
-     - Jika `total_meetings > 0` $\rightarrow$ badge teal/indigo: **`12 Pertemuan`**.
-     - Jika `total_meetings === 0` $\rightarrow$ badge merah: **`0 Pertemuan`** (menandakan kuota habis).
-     - Jika `total_meetings === null` $\rightarrow$ tanda `-`.
-3. **Edit Classroom (`GET /admin/classrooms/{id}/edit` & `PUT /admin/classrooms/{id}`):**
-   - Input **Jumlah Pertemuan** otomatis terisi nilai terkini dari database (termasuk setelah berkurang/bertambah otomatis).
-   - Superadmin dapat menambah/mengubah kuota pertemuan (misal dari `0` menjadi `8`) atau mengosongkannya menjadi `null` (tidak dibatasi).
-4. **Generate Presensi (Otomatis Cron & Manual Tombol):**
-   - **Cron Harian (`php artisan classroom:generate-daily-attendances`):**
-     - Jika `total_meetings` bernilai `12` dan hari tersebut jadwal aktif $\rightarrow$ 1 transaksi `classroom_attendances` dibuat dan `total_meetings` otomatis menjadi `11`.
-     - Jika dijalankan ulang di tanggal yang sama (sudah pernah digenerate / idempotent) $\rightarrow$ tidak membuat duplikat dan `total_meetings` **tetap `11`** (tidak berkurang lagi).
-     - Jika `total_meetings` bernilai `0` $\rightarrow$ transaksi **tidak** digenerate (masuk hitungan `skipped`) dan `total_meetings` **tetap `0`** (tidak minus).
-     - Jika `total_meetings` bernilai `null` $\rightarrow$ transaksi digenerate normal dan `total_meetings` tetap `null`.
-   - **Manual Tombol (`POST /admin/classrooms/{id}/schedule/generate-today`):**
-     - Jika `total_meetings === 0` $\rightarrow$ gagal dengan flash message error: *"Jumlah pertemuan classroom ini sudah habis (0). Tambahkan jumlah pertemuan di Edit Classroom terlebih dahulu."*
-     - Jika `total_meetings > 0` dan berhasil digenerate $\rightarrow$ `total_meetings` berkurang 1 dan tampil flash message sukses.
-5. **Hapus Transaksi Presensi (`DELETE /admin/classrooms/{classroomId}/attendances/{attendanceId}`):**
-   - Ketika Superadmin menghapus 1 transaksi presensi (misal dari halaman `http://localhost:8000/admin/classrooms/today-schedules`, baik status *Belum Absen* maupun *Sudah Absen*):
-     - Row `classroom_attendances` terhapus beserta file storage terkait.
-     - Jika `classrooms.total_meetings` **bukan `NULL`** $\rightarrow$ otomatis bertambah `+1` (`11` $\rightarrow$ `12`, atau `0` $\rightarrow$ `1`).
-     - Jika `classrooms.total_meetings` bernilai **`NULL`** $\rightarrow$ tetap `NULL`.
+1. Superadmin membuka halaman Daftar Classroom: `http://localhost:8000/admin/classrooms`.
+2. Di sebelah tombol **Lihat Jadwal** dan **Tambah Classroom**, tersedia 2 tombol export baru:
+   - **Export Excel** (warna hijau `#059669`, ikon `fa-file-excel`).
+   - **Export CSV** (warna putih border teal `#0f766e`, ikon `fa-file-csv`).
+3. Ketika salah satu tombol diklik, muncul **Modal Filter Tanggal Export** (`#exportAttendanceModal`):
+   - Format export otomatis ter-set sesuai tombol yang diklik (`xlsx` atau `csv`) dan ditampilkan di judul/tombol submit modal.
+   - Input **Tanggal Mulai (`start_date`)** — default otomatis tanggal 1 bulan berjalan (WIB, misal `2026-12-01`).
+   - Input **Tanggal Akhir (`end_date`)** — default otomatis tanggal terakhir bulan berjalan (WIB, misal `2026-12-31`).
+   - Informasi singkat legenda warna (Hijau = Sudah Presensi, Kuning = Ada Jadwal Belum Presensi).
+4. Superadmin memilih rentang tanggal lalu klik **Download Excel** atau **Download CSV**:
+   - Request dikirim ke `GET /admin/classrooms/attendances/export?format=xlsx&start_date=2026-12-01&end_date=2026-12-31` (atau `format=csv`).
+   - Browser langsung mengunduh file `.xlsx` atau `.csv` dan modal otomatis ditutup.
 
-### 1.2. Spesifikasi Field & Aturan Validasi
+### 1.2. Struktur Tabel File Export (Mengacu pada `example.xlsx`)
 
-| Field | Tabel & Tipe DB | Input HTML | Aturan Validasi Laravel | Pesan Error (Bahasa Indonesia) |
-| :--- | :--- | :--- | :--- | :--- |
-| `total_meetings` | `classrooms.total_meetings` (`UNSIGNED INTEGER NULL`) | `<input type="number" min="0" step="1">` | `['nullable', 'integer', 'min:0', 'max:10000']` | `integer`: *"Jumlah pertemuan harus berupa angka bulat."* <br> `min`: *"Jumlah pertemuan tidak boleh kurang dari 0."* <br> `max`: *"Jumlah pertemuan maksimal 10.000."* |
+#### A. Struktur Excel (`.xlsx`):
+```text
++----------+------------+---------------------------------------------------------------+
+|          |            |                         Nama Mentor                           |  <- Row 1 (Merge A1:A2, B1:B2, C1:E1)
+|   Hari   |  Tanggal   +---------------------+---------------------+-------------------+
+|          |            |     Mentor Andi     |     Mentor Budi     |    Mentor Citra   |  <- Row 2 (Header Center Bold)
++----------+------------+---------------------+---------------------+-------------------+
+| Selasa   | 2026-12-01 | [HIJAU] Kelas A     |                     | [KUNING] Kelas C  |  <- Row 3
+| Rabu     | 2026-12-02 | [HIJAU] Kelas A, B  | [KUNING] Kelas D    |                   |  <- Row 4 (lebih dari 1 kelas -> dipisah ", ")
+| Kamis    | 2026-12-03 |                     | [HIJAU] Kelas D     |                   |  <- Row 5
++----------+------------+---------------------+---------------------+-------------------+
+|    TOTAL PERTEMUAN    |          3          |          1          |         0         |  <- Row Terakhir (Merge A{last}:B{last})
++-----------------------+---------------------+---------------------+-------------------+
+```
 
-**Matriks Skenario Perubahan Nilai `total_meetings`:**
+#### B. Struktur CSV (`.csv`):
+Karena CSV tidak mendukung *merged cells* dan warna latar belakang:
+- **Baris 1 (Header):** `Hari,Tanggal,Mentor Andi,Mentor Budi,Mentor Citra`
+- **Baris 2..N (Data per tanggal):** `Rabu,2026-12-02,"Kelas A, Kelas B",Kelas D,`
+- **Baris Terakhir:** `TOTAL PERTEMUAN,,3,1,0`
+- Diawali **UTF-8 BOM** (`"\xEF\xBB\xBF"`) dan proteksi **CSV Formula Injection**.
 
-| Nilai Awal `total_meetings` | Aksi | Hasil Akhir `total_meetings` | Keterangan |
+### 1.3. Aturan Isi Sel, Pewarnaan, dan Perhitungan `TOTAL PERTEMUAN`
+
+| Kondisi Transaksi `(tanggal, mentor)` di `classroom_attendances` | Isi Teks Sel | Warna Background Excel (`.xlsx`) | Kontribusi ke `TOTAL PERTEMUAN` |
 | :--- | :--- | :--- | :--- |
-| `12` | Generate presensi (baru) | `11` | Berkurang 1 secara atomic |
-| `11` | Generate presensi ulang di tanggal yang sama | `11` | Idempotent, tidak berkurang lagi |
-| `1` | Generate presensi (baru) | `0` | Mencapai batas habis (`0`) |
-| `0` | Generate presensi | `0` (ditolak / skipped) | Tidak membuat presensi & tidak boleh minus |
-| `0` | Hapus 1 transaksi presensi | `1` | Bertambah 1, bisa generate lagi |
-| `11` | Hapus 1 transaksi presensi (pending / submitted) | `12` | Bertambah 1 secara atomic |
-| `NULL` | Generate presensi (baru) | `NULL` | Tidak dibatasi, tetap `NULL` |
-| `NULL` | Hapus 1 transaksi presensi | `NULL` | Tetap `NULL` (tidak berubah menjadi `1`) |
+| Tidak ada transaksi | `""` (kosong) | Putih / Default (`STYLE_DEFAULT = 0`) | `+0` |
+| 1 transaksi, sudah presensi (`submitted_at !== null`) | `"Kelas Matematika"` | **Hijau** (`#BBF7D0`, teks `#166534`, `STYLE_SUBMITTED_GREEN = 4`) | `+1` |
+| 2 transaksi, keduanya sudah presensi | `"Kelas Matematika, Kelas Fisika"` | **Hijau** (`STYLE_SUBMITTED_GREEN = 4`) | `+2` |
+| 1 transaksi, belum presensi (`submitted_at === null`) | `"Kelas Kimia"` | **Kuning** (`#FEF08A`, teks `#854D0E`, `STYLE_PENDING_YELLOW = 5`) | `+0` |
+| 2 transaksi, 1 sudah presensi & 1 belum presensi (campuran) | `"Kelas Matematika, Kelas Kimia"` | **Kuning** (`STYLE_PENDING_YELLOW = 5`, menandakan masih ada jadwal belum presensi) | `+1` (hanya yang sudah presensi) |
 
-### 1.3. Aturan Hak Akses
-- Tidak ada perubahan middleware. Seluruh endpoint tetap khusus **Superadmin** (`AdminMiddleware` + `SuperAdminMiddleware`):
+### 1.4. Spesifikasi Nama File & Validasi Request
+- **Format Nama File:**
+  - `Rekap_Presensi_Classroom_{start_date}_sd_{end_date}_{YYYYMMDD_HHMMSS}.{ext}`
+  - Contoh: `Rekap_Presensi_Classroom_2026-12-01_sd_2026-12-31_20261224_153000.xlsx`
+  - Timestamp menggunakan timezone `Asia/Jakarta`.
+- **Hak Akses:** Hanya **Superadmin** (`AdminMiddleware` + `SuperAdminMiddleware`):
   - Guest $\rightarrow$ redirect login (`302`).
   - Role `basic`, `admin_sesi`, `admin` $\rightarrow$ **`403 Forbidden`**.
+- **Validasi Query Parameter:**
+  - `format`: `nullable|in:csv,xlsx` (default `'xlsx'`).
+  - `start_date`: `required|date_format:Y-m-d`.
+  - `end_date`: `required|date_format:Y-m-d|after_or_equal:start_date`.
+  - Rentang maksimal: `start_date` ke `end_date` tidak lebih dari **366 hari** (jika lebih $\rightarrow$ error validasi pada `end_date`).
 
 ---
 
@@ -88,552 +97,824 @@ Dokumen ini disusun sebagai panduan spesifikasi teknis dan implementasi langkah-
 
 | No | File | Jenis Perubahan | Deskripsi |
 | :--- | :--- | :--- | :--- |
-| 1 | `database/migrations/YYYY_MM_DD_HHMMSS_add_total_meetings_to_classrooms_table.php` | **File Baru** | Menambahkan kolom `unsignedInteger('total_meetings')->nullable()->after('description')` pada tabel `classrooms`. |
-| 2 | `app/Models/Classroom.php` | **Edit** | Tambahkan `'total_meetings'` ke `$fillable` dan `'total_meetings' => 'integer'` ke `$casts`. |
-| 3 | `app/Http/Controllers/Admin/ClassroomController.php` | **Edit** | Validasi & simpan `total_meetings` pada `store()` dan `update()`, serta sertakan `total_meetings` pada JSON response `show()`. |
-| 4 | `app/Services/ClassroomAttendanceGeneratorService.php` | **Edit** | Bungkus proses generate dalam `DB::transaction` + `lockForUpdate()`, tolak generate jika `total_meetings === 0`, dan kurangi `total_meetings` sebanyak `1` jika presensi berhasil dibuat. |
-| 5 | `app/Http/Controllers/Admin/ClassroomScheduleController.php` | **Edit** | (a) Tambah pengecekan kuota habis pada `generateToday()` dengan pesan error yang jelas; (b) Pada `destroyAttendance()`, bungkus delete dalam `DB::transaction` dan otomatis `+1` ke `total_meetings` jika `total_meetings !== null` dan row benar-benar terhapus. |
-| 6 | `resources/views/admin/classrooms/_form.blade.php` | **Edit** | Tambahkan input **Jumlah Pertemuan** (`number`, min `0`) di Card 1 lengkap dengan pre-fill edit, error span `#error-total_meetings`, dan pengiriman di JS `payload`. |
-| 7 | `resources/views/admin/classrooms/index.blade.php` | **Edit** | Tambahkan kolom **PERTEMUAN** di tabel daftar classroom beserta badge status (normal / habis / `-`) dan ubah `colspan="6"` menjadi `colspan="7"`. |
-| 8 | `resources/views/admin/classrooms/show.blade.php` | **Edit** | Tambahkan badge **Jumlah Pertemuan** pada kartu ringkasan Detail Classroom. |
-| 9 | `resources/views/admin/classrooms/schedule.blade.php` | **Edit** | Tampilkan badge **Sisa Pertemuan** pada header Card 1 (Master Jadwal) agar Superadmin langsung melihat sisa kuota sebelum/sesudah generate. |
-| 10 | `tests/Feature/ClassroomTotalMeetingsTest.php` | **File Baru** | Automated Feature Test menyeluruh untuk CRUD `total_meetings`, tampilan di list/detail/schedule, auto-decrement saat generate (cron & manual), blokir saat `0`, idempotensi tidak double-decrement, auto-increment saat delete (pending & submitted), dan perilaku `NULL`. |
+| 1 | `app/Services/SimpleXlsxBuilder.php` | **Edit** | Tambahkan style index baru (`2` s/d `6`: header center, tanggal, **hijau**, **kuning**, total), jadikan `columnLetter()` `public`, dan tambahkan method `buildStyledGrid()` dengan dukungan per-cell style & `<mergeCells>`. Method lama `build()` tetap utuh. |
+| 2 | `app/Services/ClassroomAttendanceRecapExportService.php` | **File Baru** | Service untuk membangun matriks tanggal $\times$ mentor dari `classroom_attendances`, menggabungkan multi-classroom dengan `", "`, menghitung `TOTAL PERTEMUAN`, serta menghasilkan download `.xlsx` (berwarna hijau/kuning) dan `.csv`. |
+| 3 | `routes/web.php` | **Edit** | Daftarkan route `GET /admin/classrooms/attendances/export` (`admin.classrooms.attendances.export`) di dalam grup `SuperAdminMiddleware`, sebelum route `/admin/classrooms/{id}`. |
+| 4 | `app/Http/Controllers/Admin/ClassroomScheduleController.php` | **Edit** | Tambahkan method `exportRecap()` untuk validasi parameter tanggal & format, lalu memanggil `ClassroomAttendanceRecapExportService`. |
+| 5 | `resources/views/admin/classrooms/index.blade.php` | **Edit** | Tambahkan tombol **Export Excel** & **Export CSV** di header card Daftar Classroom serta modal pilih filter **Tanggal Mulai** & **Tanggal Akhir** (`#exportAttendanceModal`) beserta JavaScript-nya. |
+| 6 | `tests/Feature/AdminClassroomRecapExportTest.php` | **File Baru** | Automated Feature Test untuk hak akses, validasi tanggal/format, isi matriks CSV & XLSX, pemisah koma `, ` untuk >1 classroom/hari, warna hijau (`s="4"`) & kuning (`s="5"`), `<mergeCells>`, baris `TOTAL PERTEMUAN`, dan tampilan tombol/modal di UI. |
 
 ---
 
 ## 3. Peta Urutan Pengerjaan (Dependency Graph)
 
-Kerjakan sesuai urutan berikut agar tidak terjadi error kolom belum ada atau logic tidak sinkron:
-
 ```text
-[Task 1] Migration: tambah kolom total_meetings ke tabel classrooms
+[Task 1] Service: Update app/Services/SimpleXlsxBuilder.php (tambah style hijau/kuning + buildStyledGrid)
     │
     ▼
-[Task 2] Model: app/Models/Classroom.php ($fillable & $casts)
+[Task 2] Service Baru: app/Services/ClassroomAttendanceRecapExportService.php
     │
-    ├────────────────────────────────────────────────────┐
-    ▼                                                    ▼
-[Task 3] Controller: ClassroomController          [Task 4] Service: ClassroomAttendanceGeneratorService
-(store, update, show JSON)                        (lock + cek 0 + create + decrement -1 atomic)
-                                                         │
-                                                         ▼
-                                                  [Task 5] Controller: ClassroomScheduleController
-                                                  (generateToday pesan habis + destroyAttendance +1 atomic)
-    │                                                    │
-    └─────────────────────────┬──────────────────────────┘
-                              ▼
-             [Checkpoint 1: php -l & jalankan 37 test eksisting]
-                              │
-    ┌─────────────────────────┼──────────────────────────┐
-    ▼                         ▼                          ▼
-[Task 6] Form:           [Task 7] List:             [Task 8] Detail & Schedule:
-_form.blade.php          index.blade.php            show.blade.php & schedule.blade.php
-    │                         │                          │
-    └─────────────────────────┼──────────────────────────┘
-                              ▼
-             [Task 9] Feature Test: ClassroomTotalMeetingsTest.php
-                              │
-                              ▼
-             [Checkpoint Final: php artisan test & QA Manual Browser]
+    ▼
+[Task 3] Route: routes/web.php (daftarkan GET /admin/classrooms/attendances/export)
+    │
+    ▼
+[Task 4] Controller: app/Http/Controllers/Admin/ClassroomScheduleController.php (method exportRecap)
+    │
+    ▼
+[Checkpoint 1: php -l, route:list & jalankan test export lama AdminMentorAttendanceExportTest]
+    │
+    ▼
+[Task 5] View: resources/views/admin/classrooms/index.blade.php (tombol Export + Modal filter tanggal)
+    │
+    ▼
+[Task 6] Feature Test: tests/Feature/AdminClassroomRecapExportTest.php
+    │
+    ▼
+[Checkpoint Final: php artisan test & QA Manual Buka File di Excel / LibreOffice / Google Sheets]
 ```
 
 ---
 
 ## 4. Rincian Langkah Implementasi (Step-by-Step)
 
-### Task 1: Buat Migration Penambahan Kolom `total_meetings`
+### Task 1: Perluas `app/Services/SimpleXlsxBuilder.php` (Tambah Warna Hijau/Kuning & `buildStyledGrid()`)
 
-1. Jalankan perintah artisan dari root project:
-```bash
-php artisan make:migration add_total_meetings_to_classrooms_table --table=classrooms
+Buka `app/Services/SimpleXlsxBuilder.php` dan lakukan perubahan berikut secara hati-hati (jangan ubah perilaku method `build()` yang sudah ada!):
+
+#### 1.1. Tambahkan Konstanta Style di Awal Class (tepat di bawah `class SimpleXlsxBuilder {`)
+```php
+    public const STYLE_DEFAULT = 0;
+    public const STYLE_HEADER = 1;
+    public const STYLE_HEADER_CENTER = 2;
+    public const STYLE_DATE = 3;
+    public const STYLE_SUBMITTED_GREEN = 4;
+    public const STYLE_PENDING_YELLOW = 5;
+    public const STYLE_TOTAL = 6;
 ```
 
-2. Buka file migration baru yang terbuat di `database/migrations/` lalu ganti seluruh isinya menjadi:
-
+#### 1.2. Tambahkan Method `buildStyledGrid()` tepat setelah `build()` (sekitar baris **27**)
 ```php
-<?php
-
-use Illuminate\Database\Migrations\Migration;
-use Illuminate\Database\Schema\Blueprint;
-use Illuminate\Support\Facades\Schema;
-
-return new class extends Migration
-{
-    public function up(): void
+    /**
+     * Bangun file .xlsx dengan dukungan custom style per sel dan mergeCells (misal matriks rekap presensi).
+     *
+     * @param  array<int, array<int, array{value: string|int|float|null, style?: int}>>  $gridRows
+     * @param  array<int, string>  $mergeCells  Contoh: ['A1:A2', 'B1:B2', 'C1:E1', 'A34:B34']
+     */
+    public function buildStyledGrid(array $gridRows, array $mergeCells = [], string $sheetName = 'Rekap Presensi'): string
     {
-        Schema::table('classrooms', function (Blueprint $table) {
-            $table->unsignedInteger('total_meetings')->nullable()->after('description');
-        });
-    }
+        $safeSheetName = $this->sanitizeSheetName($sheetName);
 
-    public function down(): void
+        $files = [
+            '[Content_Types].xml' => $this->contentTypesXml(),
+            '_rels/.rels' => $this->rootRelsXml(),
+            'xl/workbook.xml' => $this->workbookXml($safeSheetName),
+            'xl/_rels/workbook.xml.rels' => $this->workbookRelsXml(),
+            'xl/styles.xml' => $this->stylesXml(),
+            'xl/worksheets/sheet1.xml' => $this->styledWorksheetXml($gridRows, $mergeCells),
+        ];
+
+        return $this->buildZip($files);
+    }
+```
+
+#### 1.3. Ubah Visibility `columnLetter()` dari `private` Menjadi `public` (sekitar baris **50**)
+Ubah:
+```php
+    private function columnLetter(int $index): string
+```
+Menjadi:
+```php
+    public function columnLetter(int $index): string
+```
+
+#### 1.4. Perluas `stylesXml()` dengan Menambahkan Style `2` s/d `6` (sekitar baris **106–135**)
+Ganti seluruh isi method `stylesXml()` menjadi:
+
+```php
+    private function stylesXml(): string
     {
-        Schema::table('classrooms', function (Blueprint $table) {
-            $table->dropColumn('total_meetings');
-        });
+        return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            .'<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+            .'<fonts count="4">'
+            .'<font><sz val="11"/><name val="Calibri"/></font>'
+            .'<font><b/><sz val="11"/><color rgb="FF0F172A"/><name val="Calibri"/></font>'
+            .'<font><sz val="11"/><color rgb="FF166534"/><name val="Calibri"/></font>'
+            .'<font><sz val="11"/><color rgb="FF854D0E"/><name val="Calibri"/></font>'
+            .'</fonts>'
+            .'<fills count="6">'
+            .'<fill><patternFill patternType="none"/></fill>'
+            .'<fill><patternFill patternType="gray125"/></fill>'
+            .'<fill><patternFill patternType="solid"><fgColor rgb="FFE2E8F0"/><bgColor indexed="64"/></patternFill></fill>'
+            .'<fill><patternFill patternType="solid"><fgColor rgb="FFBBF7D0"/><bgColor indexed="64"/></patternFill></fill>'
+            .'<fill><patternFill patternType="solid"><fgColor rgb="FFFEF08A"/><bgColor indexed="64"/></patternFill></fill>'
+            .'<fill><patternFill patternType="solid"><fgColor rgb="FFF1F5F9"/><bgColor indexed="64"/></patternFill></fill>'
+            .'</fills>'
+            .'<borders count="2">'
+            .'<border><left/><right/><top/><bottom/><diagonal/></border>'
+            .'<border>'
+            .'<left style="thin"><color rgb="FFCBD5E1"/></left>'
+            .'<right style="thin"><color rgb="FFCBD5E1"/></right>'
+            .'<top style="thin"><color rgb="FFCBD5E1"/></top>'
+            .'<bottom style="thin"><color rgb="FFCBD5E1"/></bottom>'
+            .'<diagonal/>'
+            .'</border>'
+            .'</borders>'
+            .'<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
+            .'<cellXfs count="7">'
+            // s="0": Default (tetap identik untuk kompatibilitas backward)
+            .'<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1"/>'
+            // s="1": Header default (tetap identik untuk kompatibilitas backward)
+            .'<xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"/>'
+            // s="2": Header center + wrap (Hari, Tanggal, Nama Mentor, nama-nama mentor)
+            .'<xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>'
+            // s="3": Kolom Hari & Tanggal (center)
+            .'<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>'
+            // s="4": HIJAU - Sudah Presensi (bg #BBF7D0, teks #166534)
+            .'<xf numFmtId="0" fontId="2" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>'
+            // s="5": KUNING - Ada Jadwal Tapi Belum Presensi (bg #FEF08A, teks #854D0E)
+            .'<xf numFmtId="0" fontId="3" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>'
+            // s="6": Baris TOTAL PERTEMUAN (bold, bg #F1F5F9, center)
+            .'<xf numFmtId="0" fontId="1" fillId="5" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>'
+            .'</cellXfs>'
+            .'</styleSheet>';
     }
-};
 ```
 
-3. Jalankan migration pada environment database Anda:
-```bash
-php artisan migrate
-```
-
----
-
-### Task 2: Update Model `app/Models/Classroom.php`
-
-Buka `app/Models/Classroom.php` (sekitar baris **17–25**), lalu ubah `$fillable` dan `$casts` menjadi:
-
+#### 1.5. Tambahkan Private Method `styledWorksheetXml()` tepat setelah `worksheetXml()` (sekitar baris **204**)
 ```php
-    protected $fillable = [
-        'name',
-        'description',
-        'total_meetings',
-        'is_active',
-    ];
+    /**
+     * Bangun XML worksheet untuk grid dengan style kustom per sel dan dukungan mergeCells.
+     *
+     * @param  array<int, array<int, array{value: string|int|float|null, style?: int}>>  $gridRows
+     * @param  array<int, string>  $mergeCells
+     */
+    private function styledWorksheetXml(array $gridRows, array $mergeCells = []): string
+    {
+        $maxColCount = 0;
+        $maxLengths = [];
 
-    protected $casts = [
-        'total_meetings' => 'integer',
-        'is_active' => 'boolean',
-    ];
-```
-
-> **Catatan:** Di Laravel Eloquent, cast `'integer'` tetap menjaga nilai `NULL` sebagai `null` (tidak mengubah `null` menjadi `0`), sementara nilai angka akan selalu menjadi tipe `int`.
-
----
-
-### Task 3: Update `app/Http/Controllers/Admin/ClassroomController.php`
-
-Buka `app/Http/Controllers/Admin/ClassroomController.php` dan lakukan 3 perubahan berikut:
-
-#### 3.1. Update `store()` (sekitar baris **180–260**)
-1. Tambahkan aturan validasi `'total_meetings'` di `Validator::make($input, [...])`:
-```php
-            'name' => ['required', 'string', 'max:255'],
-            'description' => ['nullable', 'string'],
-            'total_meetings' => ['nullable', 'integer', 'min:0', 'max:10000'],
-            'is_active' => ['nullable', 'boolean'],
-```
-2. Tambahkan pesan error validasi di array pesan kedua `Validator::make`:
-```php
-            'name.required' => 'Nama class wajib diisi.',
-            'total_meetings.integer' => 'Jumlah pertemuan harus berupa angka bulat.',
-            'total_meetings.min' => 'Jumlah pertemuan tidak boleh kurang dari 0.',
-            'total_meetings.max' => 'Jumlah pertemuan maksimal 10.000.',
-```
-3. Sebelum `DB::transaction`, parse `total_meetings` secara eksplisit (agar nilai `0` tidak dianggap kosong):
-```php
-        $rawTotalMeetings = $request->input('total_meetings');
-        $totalMeetings = ($rawTotalMeetings === null || $rawTotalMeetings === '')
-            ? null
-            : (int) $rawTotalMeetings;
-```
-4. Sertakan `$totalMeetings` pada `use (...)` di `DB::transaction` dan pada `Classroom::create([...])`:
-```php
-        $classroom = DB::transaction(function () use ($request, $mentorIds, $studentIds, $priorityMentorId, $startTime, $endTime, $totalMeetings) {
-            $classroom = Classroom::create([
-                'name' => $request->input('name'),
-                'description' => $request->input('description'),
-                'total_meetings' => $totalMeetings,
-                'is_active' => $request->has('is_active') ? $request->boolean('is_active') : true,
-            ]);
-```
-
-#### 3.2. Update JSON Response pada `show()` (sekitar baris **278–296**)
-Tambahkan `'total_meetings' => $classroom->total_meetings,` pada array response JSON di dalam blok `if ($request->ajax() || $request->wantsJson())`:
-```php
-            return $this->successResponse([
-                'id' => $classroom->id,
-                'name' => $classroom->name,
-                'description' => $classroom->description,
-                'total_meetings' => $classroom->total_meetings,
-                'is_active' => (bool) $classroom->is_active,
-```
-
-#### 3.3. Update `update()` (sekitar baris **365–456**)
-1. Tambahkan aturan validasi `'total_meetings'` di `Validator::make($input, [...])`:
-```php
-            'name' => ['required', 'string', 'max:255'],
-            'description' => ['nullable', 'string'],
-            'total_meetings' => ['nullable', 'integer', 'min:0', 'max:10000'],
-            'is_active' => ['required', 'boolean'],
-```
-2. Tambahkan pesan error validasi:
-```php
-            'name.required' => 'Nama class wajib diisi.',
-            'total_meetings.integer' => 'Jumlah pertemuan harus berupa angka bulat.',
-            'total_meetings.min' => 'Jumlah pertemuan tidak boleh kurang dari 0.',
-            'total_meetings.max' => 'Jumlah pertemuan maksimal 10.000.',
-```
-3. Sebelum `DB::transaction`, cek apakah key `total_meetings` dikirim dalam request (untuk kompatibilitas backward):
-```php
-        $hasTotalMeetingsField = $request->exists('total_meetings');
-        $rawTotalMeetings = $request->input('total_meetings');
-        $totalMeetings = ($rawTotalMeetings === null || $rawTotalMeetings === '')
-            ? null
-            : (int) $rawTotalMeetings;
-```
-4. Di dalam `DB::transaction` (sertakan `$hasTotalMeetingsField, $totalMeetings` di `use (...)`), ubah blok `$classroom->update([...])` menjadi:
-```php
-            $classroomUpdateData = [
-                'name' => $request->input('name'),
-                'description' => $request->input('description'),
-                'is_active' => $request->boolean('is_active'),
-            ];
-
-            if ($hasTotalMeetingsField) {
-                $classroomUpdateData['total_meetings'] = $totalMeetings;
+        foreach ($gridRows as $row) {
+            $cells = array_values($row);
+            $count = count($cells);
+            if ($count > $maxColCount) {
+                $maxColCount = $count;
             }
 
-            $classroom->update($classroomUpdateData);
+            foreach ($cells as $colIndex => $cell) {
+                $len = mb_strlen((string) ($cell['value'] ?? ''));
+                if (! isset($maxLengths[$colIndex]) || $len > $maxLengths[$colIndex]) {
+                    $maxLengths[$colIndex] = $len;
+                }
+            }
+        }
+
+        $colsXml = '';
+        if ($maxColCount > 0) {
+            $colsXml .= '<cols>';
+            for ($i = 0; $i < $maxColCount; $i++) {
+                $minWidth = $i < 2 ? 13 : 18;
+                $width = min(max(($maxLengths[$i] ?? $minWidth) + 4, $minWidth), 45);
+                $colNum = $i + 1;
+                $colsXml .= '<col min="'.$colNum.'" max="'.$colNum.'" width="'.$width.'" customWidth="1"/>';
+            }
+            $colsXml .= '</cols>';
+        }
+
+        $sheetData = '<sheetData>';
+        $rowNum = 1;
+
+        foreach ($gridRows as $row) {
+            $sheetData .= '<row r="'.$rowNum.'">';
+            foreach (array_values($row) as $colIndex => $cell) {
+                $cellRef = $this->columnLetter($colIndex).$rowNum;
+                $value = $cell['value'] ?? null;
+                $style = (int) ($cell['style'] ?? self::STYLE_DEFAULT);
+
+                if (is_int($value) || is_float($value)) {
+                    $sheetData .= '<c r="'.$cellRef.'" s="'.$style.'"><v>'.$value.'</v></c>';
+                } else {
+                    $text = $this->escapeXml((string) ($value ?? ''));
+                    $sheetData .= '<c r="'.$cellRef.'" t="inlineStr" s="'.$style.'"><is><t xml:space="preserve">'.$text.'</t></is></c>';
+                }
+            }
+            $sheetData .= '</row>';
+            $rowNum++;
+        }
+
+        $sheetData .= '</sheetData>';
+
+        $mergeXml = '';
+        if (! empty($mergeCells)) {
+            $mergeXml = '<mergeCells count="'.count($mergeCells).'">';
+            foreach ($mergeCells as $ref) {
+                $mergeXml .= '<mergeCell ref="'.$this->escapeXml($ref).'"/>';
+            }
+            $mergeXml .= '</mergeCells>';
+        }
+
+        return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            .'<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+            .$colsXml
+            .$sheetData
+            .$mergeXml
+            .'</worksheet>';
+    }
 ```
 
 ---
 
-### Task 4: Update `app/Services/ClassroomAttendanceGeneratorService.php` (Auto-Decrement `-1`)
+### Task 2: Buat Service Baru `app/Services/ClassroomAttendanceRecapExportService.php`
 
-Buka `app/Services/ClassroomAttendanceGeneratorService.php` dan ganti seluruh isinya menjadi:
+Buat file baru `app/Services/ClassroomAttendanceRecapExportService.php` dengan isi lengkap berikut:
 
 ```php
 <?php
 
 namespace App\Services;
 
-use App\Models\Classroom;
 use App\Models\ClassroomAttendance;
-use App\Models\ClassroomSchedule;
+use App\Models\User;
 use Carbon\Carbon;
-use Carbon\CarbonInterface;
-use Illuminate\Database\UniqueConstraintViolationException;
-use Illuminate\Support\Facades\DB;
+use Carbon\CarbonPeriod;
+use Illuminate\Http\Response;
+use Illuminate\Support\Collection;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
-class ClassroomAttendanceGeneratorService
+class ClassroomAttendanceRecapExportService
 {
-    /**
-     * Generate transaksi absensi untuk semua classroom aktif yang terjadwal pada tanggal tertentu.
-     * Hanya men-generate jika kolom hari (is_sunday .. is_saturday) bernilai true
-     * dan kuota total_meetings belum habis (NULL atau > 0).
-     *
-     * @return array{date: string, day_column: string, generated: int, skipped: int}
-     */
-    public function generateForDate(?CarbonInterface $date = null): array
-    {
-        $targetDate = ($date ? Carbon::instance($date) : now('Asia/Jakarta'))->copy()->timezone('Asia/Jakarta');
-        $dayColumn = ClassroomSchedule::columnForDate($targetDate);
-        $dateString = $targetDate->toDateString();
+    private const DAY_NAMES = [
+        0 => 'Minggu',
+        1 => 'Senin',
+        2 => 'Selasa',
+        3 => 'Rabu',
+        4 => 'Kamis',
+        5 => 'Jumat',
+        6 => 'Sabtu',
+    ];
 
-        $schedules = ClassroomSchedule::with(['classroom.priorityMentors'])
-            ->where($dayColumn, true)
-            ->whereHas('classroom', fn ($q) => $q->where('is_active', true))
+    public function __construct(
+        private readonly SimpleXlsxBuilder $xlsxBuilder
+    ) {}
+
+    /**
+     * Membangun data matriks rekap presensi:
+     * - Baris: seluruh tanggal dari start_date s/d end_date (ascending)
+     * - Kolom: seluruh mentor (role admin_sesi, urut nama)
+     * - Sel: daftar nama classroom dipisah ", " + status warna ('empty' | 'submitted' | 'pending')
+     * - Total: jumlah pertemuan yang sudah presensi (submitted_at !== null) per mentor
+     *
+     * @return array{
+     *     mentors: Collection<int, User>,
+     *     rows: array<int, array{day_name: string, date: string, cells: array<int, array{text: string, status: string}>}>,
+     *     totals: array<int, int>
+     * }
+     */
+    public function buildMatrixData(string $startDate, string $endDate): array
+    {
+        $mentors = User::where('role', 'admin_sesi')
+            ->orderBy('name')
+            ->orderBy('id')
+            ->get(['id', 'name']);
+
+        $attendances = ClassroomAttendance::with('classroom:id,name')
+            ->whereNotNull('mentor_id')
+            ->whereDate('meeting_date', '>=', $startDate)
+            ->whereDate('meeting_date', '<=', $endDate)
+            ->orderBy('meeting_date')
+            ->orderBy('id')
             ->get();
 
-        $generated = 0;
-        $skipped = 0;
-
-        foreach ($schedules as $schedule) {
-            $created = $this->generateForSchedule($schedule, $targetDate);
-            if ($created) {
-                $generated++;
-            } else {
-                $skipped++;
+        // Kelompokkan transaksi presensi berdasarkan [tanggal][mentor_id]
+        $grouped = [];
+        foreach ($attendances as $attendance) {
+            if (! $attendance->meeting_date || ! $attendance->mentor_id) {
+                continue;
             }
+
+            $dateKey = $attendance->meeting_date->format('Y-m-d');
+            $mentorId = (int) $attendance->mentor_id;
+            $grouped[$dateKey][$mentorId][] = $attendance;
+        }
+
+        $totals = [];
+        foreach ($mentors as $mentor) {
+            $totals[(int) $mentor->id] = 0;
+        }
+
+        $period = CarbonPeriod::create(
+            Carbon::createFromFormat('Y-m-d', $startDate)->startOfDay(),
+            Carbon::createFromFormat('Y-m-d', $endDate)->startOfDay()
+        );
+
+        $rows = [];
+        foreach ($period as $date) {
+            $dateKey = $date->format('Y-m-d');
+            $dayName = self::DAY_NAMES[$date->dayOfWeek];
+            $cells = [];
+
+            foreach ($mentors as $mentor) {
+                $mentorId = (int) $mentor->id;
+                $items = $grouped[$dateKey][$mentorId] ?? [];
+
+                if (empty($items)) {
+                    $cells[$mentorId] = [
+                        'text' => '',
+                        'status' => 'empty',
+                    ];
+
+                    continue;
+                }
+
+                $classroomNames = [];
+                $submittedCount = 0;
+                $hasPending = false;
+
+                foreach ($items as $item) {
+                    $classroomNames[] = $item->classroom?->name ?? '-';
+                    if ($item->isSubmitted()) {
+                        $submittedCount++;
+                    } else {
+                        $hasPending = true;
+                    }
+                }
+
+                $totals[$mentorId] += $submittedCount;
+
+                $cells[$mentorId] = [
+                    'text' => implode(', ', $classroomNames),
+                    'status' => $hasPending ? 'pending' : 'submitted',
+                ];
+            }
+
+            $rows[] = [
+                'day_name' => $dayName,
+                'date' => $dateKey,
+                'cells' => $cells,
+            ];
         }
 
         return [
-            'date' => $dateString,
-            'day_column' => $dayColumn,
-            'generated' => $generated,
-            'skipped' => $skipped,
+            'mentors' => $mentors,
+            'rows' => $rows,
+            'totals' => $totals,
         ];
     }
 
     /**
-     * Generate transaksi absensi untuk 1 jadwal pada tanggal tertentu (idempotent & atomic).
-     * - Jika classroom memiliki total_meetings === 0 (kuota habis), tidak men-generate dan mengembalikan false.
-     * - Jika berhasil membuat transaksi baru dan total_meetings !== null, otomatis mengurangi total_meetings sebesar 1.
+     * Buat nama file download yang informatif.
      */
-    public function generateForSchedule(ClassroomSchedule $schedule, ?CarbonInterface $date = null): bool
+    public function buildFilename(string $startDate, string $endDate, string $extension): string
     {
-        $targetDate = ($date ? Carbon::instance($date) : now('Asia/Jakarta'))->copy()->timezone('Asia/Jakarta');
+        $timestamp = now('Asia/Jakarta')->format('Ymd_His');
 
-        if (! $schedule->isScheduledForDate($targetDate)) {
-            return false;
+        return "Rekap_Presensi_Classroom_{$startDate}_sd_{$endDate}_{$timestamp}.{$extension}";
+    }
+
+    /**
+     * Export matriks rekap presensi ke format CSV (UTF-8 BOM + proteksi CSV formula injection).
+     */
+    public function exportCsv(string $startDate, string $endDate): StreamedResponse
+    {
+        $fileName = $this->buildFilename($startDate, $endDate, 'csv');
+        $matrix = $this->buildMatrixData($startDate, $endDate);
+        $mentors = $matrix['mentors'];
+
+        $headerRow = ['Hari', 'Tanggal'];
+        foreach ($mentors as $mentor) {
+            $headerRow[] = $mentor->name;
         }
 
-        if (! $schedule->classroom || ! $schedule->classroom->is_active) {
-            return false;
+        $responseHeaders = [
+            'Content-Type' => 'text/csv; charset=UTF-8',
+            'Content-Disposition' => 'attachment; filename="'.$fileName.'"',
+            'Pragma' => 'no-cache',
+            'Cache-Control' => 'no-store, no-cache, must-revalidate, post-check=0, pre-check=0',
+            'Expires' => '0',
+        ];
+
+        return response()->stream(function () use ($headerRow, $matrix, $mentors) {
+            $handle = fopen('php://output', 'w');
+
+            // UTF-8 BOM agar Microsoft Excel otomatis membaca UTF-8 dengan benar
+            fwrite($handle, "\xEF\xBB\xBF");
+
+            fputcsv($handle, array_map(fn ($cell) => $this->sanitizeCsvCell($cell), $headerRow));
+
+            foreach ($matrix['rows'] as $row) {
+                $csvRow = [
+                    $row['day_name'],
+                    $row['date'],
+                ];
+
+                foreach ($mentors as $mentor) {
+                    $cell = $row['cells'][(int) $mentor->id] ?? ['text' => '', 'status' => 'empty'];
+                    $csvRow[] = $cell['text'];
+                }
+
+                fputcsv($handle, array_map(fn ($cell) => $this->sanitizeCsvCell($cell), $csvRow));
+            }
+
+            // Baris paling bawah: TOTAL PERTEMUAN
+            $totalRow = ['TOTAL PERTEMUAN', ''];
+            foreach ($mentors as $mentor) {
+                $totalRow[] = (int) ($matrix['totals'][(int) $mentor->id] ?? 0);
+            }
+            fputcsv($handle, array_map(fn ($cell) => $this->sanitizeCsvCell($cell), $totalRow));
+
+            fclose($handle);
+        }, 200, $responseHeaders);
+    }
+
+    /**
+     * Export matriks rekap presensi ke format Excel (.xlsx asli) dengan warna hijau (sudah presensi),
+     * kuning (ada jadwal belum presensi), header merge seperti example.xlsx, dan baris TOTAL PERTEMUAN.
+     */
+    public function exportXlsx(string $startDate, string $endDate): Response
+    {
+        $fileName = $this->buildFilename($startDate, $endDate, 'xlsx');
+        $matrix = $this->buildMatrixData($startDate, $endDate);
+        $mentors = $matrix['mentors'];
+        $mentorCount = $mentors->count();
+
+        $gridRows = [];
+        $mergeCells = ['A1:A2', 'B1:B2'];
+
+        // Baris 1: Hari | Tanggal | Nama Mentor (merged lintas seluruh kolom mentor)
+        $row1 = [
+            ['value' => 'Hari', 'style' => SimpleXlsxBuilder::STYLE_HEADER_CENTER],
+            ['value' => 'Tanggal', 'style' => SimpleXlsxBuilder::STYLE_HEADER_CENTER],
+        ];
+        if ($mentorCount > 0) {
+            $row1[] = ['value' => 'Nama Mentor', 'style' => SimpleXlsxBuilder::STYLE_HEADER_CENTER];
+            for ($i = 1; $i < $mentorCount; $i++) {
+                $row1[] = ['value' => '', 'style' => SimpleXlsxBuilder::STYLE_HEADER_CENTER];
+            }
+            if ($mentorCount > 1) {
+                $lastColLetter = $this->xlsxBuilder->columnLetter(1 + $mentorCount);
+                $mergeCells[] = 'C1:'.$lastColLetter.'1';
+            }
+        }
+        $gridRows[] = $row1;
+
+        // Baris 2: (kosong merged) | (kosong merged) | Nama tiap mentor
+        $row2 = [
+            ['value' => '', 'style' => SimpleXlsxBuilder::STYLE_HEADER_CENTER],
+            ['value' => '', 'style' => SimpleXlsxBuilder::STYLE_HEADER_CENTER],
+        ];
+        foreach ($mentors as $mentor) {
+            $row2[] = ['value' => $mentor->name, 'style' => SimpleXlsxBuilder::STYLE_HEADER_CENTER];
+        }
+        $gridRows[] = $row2;
+
+        // Baris 3 dst.: Data setiap tanggal
+        foreach ($matrix['rows'] as $row) {
+            $dataRow = [
+                ['value' => $row['day_name'], 'style' => SimpleXlsxBuilder::STYLE_DATE],
+                ['value' => $row['date'], 'style' => SimpleXlsxBuilder::STYLE_DATE],
+            ];
+
+            foreach ($mentors as $mentor) {
+                $cell = $row['cells'][(int) $mentor->id] ?? ['text' => '', 'status' => 'empty'];
+                $style = match ($cell['status']) {
+                    'submitted' => SimpleXlsxBuilder::STYLE_SUBMITTED_GREEN,
+                    'pending' => SimpleXlsxBuilder::STYLE_PENDING_YELLOW,
+                    default => SimpleXlsxBuilder::STYLE_DEFAULT,
+                };
+
+                $dataRow[] = [
+                    'value' => $cell['text'],
+                    'style' => $style,
+                ];
+            }
+
+            $gridRows[] = $dataRow;
         }
 
-        $dateString = $targetDate->toDateString();
-
-        try {
-            return DB::transaction(function () use ($schedule, $dateString): bool {
-                // Lock row classroom agar pengecekan kuota & decrement aman dari race condition
-                $lockedClassroom = Classroom::where('id', $schedule->classroom_id)
-                    ->lockForUpdate()
-                    ->first();
-
-                if (! $lockedClassroom || ! $lockedClassroom->is_active) {
-                    return false;
-                }
-
-                // Jika kuota pertemuan diatur (tidak null) dan sudah habis (<= 0), jangan generate
-                if ($lockedClassroom->total_meetings !== null && $lockedClassroom->total_meetings <= 0) {
-                    return false;
-                }
-
-                $alreadyExists = ClassroomAttendance::where('schedule_id', $schedule->id)
-                    ->whereDate('meeting_date', $dateString)
-                    ->exists();
-
-                if ($alreadyExists) {
-                    return false;
-                }
-
-                // Prioritaskan mentor_id pada schedule; jika kosong, fallback ke Mentor Utama (is_priority = true)
-                $mentorId = $schedule->mentor_id;
-                if (! $mentorId) {
-                    $primaryMentor = $lockedClassroom->priorityMentors()->first();
-                    $mentorId = $primaryMentor?->id;
-                }
-
-                ClassroomAttendance::create([
-                    'schedule_id' => $schedule->id,
-                    'classroom_id' => $schedule->classroom_id,
-                    'mentor_id' => $mentorId,
-                    'meeting_date' => $dateString,
-                    'start_time' => $schedule->formattedStartTime(),
-                    'end_time' => $schedule->formattedEndTime(),
-                ]);
-
-                // Kurangi kuota pertemuan sebanyak 1 secara atomic jika total_meetings diatur
-                if ($lockedClassroom->total_meetings !== null) {
-                    $lockedClassroom->decrement('total_meetings', 1);
-                }
-
-                return true;
-            });
-        } catch (UniqueConstraintViolationException) {
-            return false;
+        // Baris paling bawah sendiri: TOTAL PERTEMUAN
+        $totalRowNumber = count($gridRows) + 1;
+        $totalRow = [
+            ['value' => 'TOTAL PERTEMUAN', 'style' => SimpleXlsxBuilder::STYLE_TOTAL],
+            ['value' => '', 'style' => SimpleXlsxBuilder::STYLE_TOTAL],
+        ];
+        foreach ($mentors as $mentor) {
+            $totalRow[] = [
+                'value' => (int) ($matrix['totals'][(int) $mentor->id] ?? 0),
+                'style' => SimpleXlsxBuilder::STYLE_TOTAL,
+            ];
         }
+        $gridRows[] = $totalRow;
+        $mergeCells[] = "A{$totalRowNumber}:B{$totalRowNumber}";
+
+        $binary = $this->xlsxBuilder->buildStyledGrid($gridRows, $mergeCells, 'Rekap Presensi');
+
+        return response($binary, 200, [
+            'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            'Content-Disposition' => 'attachment; filename="'.$fileName.'"',
+            'Content-Length' => (string) strlen($binary),
+            'Pragma' => 'no-cache',
+            'Cache-Control' => 'no-store, no-cache, must-revalidate, post-check=0, pre-check=0',
+            'Expires' => '0',
+        ]);
+    }
+
+    /**
+     * Cegah CSV Formula Injection tanpa mengubah tanda '-' tunggal.
+     */
+    private function sanitizeCsvCell(string|int|float|null $value): string
+    {
+        $text = (string) ($value ?? '');
+
+        if ($text === '' || $text === '-') {
+            return $text;
+        }
+
+        $firstChar = $text[0];
+        if (in_array($firstChar, ['=', '+', '-', '@', "\t", "\r"], true)) {
+            return "'".$text;
+        }
+
+        return $text;
     }
 }
 ```
 
 ---
 
-### Task 5: Update `app/Http/Controllers/Admin/ClassroomScheduleController.php` (Cek Kuota di `generateToday()` & Auto-Increment `+1` di `destroyAttendance()`)
+### Task 3: Daftarkan Route Export di `routes/web.php`
+
+Buka `routes/web.php` (sekitar baris **118–126**, di dalam grup `SuperAdminMiddleware`), lalu tambahkan route `admin.classrooms.attendances.export` tepat setelah `today-schedules` dan **SEBELUM** `Route::get('/admin/classrooms/{id}', ...)`:
+
+```php
+        Route::get('/admin/classrooms/today-schedules', [\App\Http\Controllers\Admin\ClassroomScheduleController::class, 'todaySchedules'])->name('admin.classrooms.today-schedules.index');
+        Route::get('/admin/classrooms/attendances/export', [\App\Http\Controllers\Admin\ClassroomScheduleController::class, 'exportRecap'])->name('admin.classrooms.attendances.export');
+        Route::post('/admin/classrooms', [\App\Http\Controllers\Admin\ClassroomController::class, 'store'])->name('admin.classrooms.store');
+```
+
+---
+
+### Task 4: Tambahkan Method `exportRecap()` di `app/Http/Controllers/Admin/ClassroomScheduleController.php`
 
 Buka `app/Http/Controllers/Admin/ClassroomScheduleController.php`:
 
-#### 5.1. Tambahkan Import `DB` di Bagian Atas File (sekitar baris **11–14**)
-Tambahkan `use Illuminate\Support\Facades\DB;` tepat di atas `use Illuminate\Support\Facades\Storage;`:
+#### 4.1. Tambahkan Import `ClassroomAttendanceRecapExportService` dan `Carbon` (sekitar baris **5–15**)
 ```php
-use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Storage;
-use Illuminate\Support\Facades\Validator;
-use Illuminate\Validation\Rule;
+use App\Services\ClassroomAttendanceGeneratorService;
+use App\Services\ClassroomAttendanceRecapExportService;
+use App\Traits\ResponseTrait;
+use Carbon\Carbon;
 ```
 
-#### 5.2. Update `destroyAttendance()` agar Otomatis Menambah `total_meetings` `+1` (sekitar baris **177–215**)
-Ganti seluruh blok penghapusan file & `$attendance->delete();` (baris **200–208**) menjadi:
-
+#### 4.2. Tambahkan Method `exportRecap()` tepat setelah `todaySchedules()` (sekitar baris **78**)
 ```php
-        $zoomPath = $attendance->screenshoot_zoom;
-        $materiPath = $attendance->file_materi;
+    /**
+     * Export rekap presensi semua classroom & mentor (format matriks Excel/CSV) sesuai rentang tanggal.
+     */
+    public function exportRecap(Request $request, ClassroomAttendanceRecapExportService $exportService)
+    {
+        $validator = Validator::make($request->all(), [
+            'format' => ['nullable', 'in:csv,xlsx'],
+            'start_date' => ['required', 'date_format:Y-m-d'],
+            'end_date' => ['required', 'date_format:Y-m-d', 'after_or_equal:start_date'],
+        ], [
+            'format.in' => 'Format export harus csv atau xlsx.',
+            'start_date.required' => 'Tanggal mulai wajib diisi.',
+            'start_date.date_format' => 'Format tanggal mulai harus YYYY-MM-DD.',
+            'end_date.required' => 'Tanggal akhir wajib diisi.',
+            'end_date.date_format' => 'Format tanggal akhir harus YYYY-MM-DD.',
+            'end_date.after_or_equal' => 'Tanggal akhir harus sama atau setelah tanggal mulai.',
+        ]);
 
-        $deletedRows = DB::transaction(function () use ($classroom, $attendance): int {
-            $deleted = ClassroomAttendance::where('id', $attendance->id)
-                ->where('classroom_id', $classroom->id)
-                ->delete();
-
-            // Jika baris transaksi benar-benar terhapus & classroom memakai kuota pertemuan, kembalikan +1
-            if ($deleted > 0) {
-                Classroom::where('id', $classroom->id)
-                    ->whereNotNull('total_meetings')
-                    ->increment('total_meetings', 1);
+        $validator->after(function (\Illuminate\Validation\Validator $v) use ($request) {
+            if ($v->errors()->has('start_date') || $v->errors()->has('end_date')) {
+                return;
             }
 
-            return $deleted;
+            $start = Carbon::createFromFormat('Y-m-d', (string) $request->input('start_date'))->startOfDay();
+            $end = Carbon::createFromFormat('Y-m-d', (string) $request->input('end_date'))->startOfDay();
+
+            if ($start->diffInDays($end) > 366) {
+                $v->errors()->add('end_date', 'Rentang tanggal export maksimal 366 hari.');
+            }
         });
 
-        // Bersihkan file di storage public setelah transaksi DB berhasil commit agar tidak meninggalkan file yatim
-        if ($deletedRows > 0) {
-            if ($zoomPath) {
-                Storage::disk('public')->delete($zoomPath);
-            }
-            if ($materiPath) {
-                Storage::disk('public')->delete($materiPath);
-            }
-        }
-```
+        $validated = $validator->validate();
 
-#### 5.3. Update `generateToday()` agar Memberi Pesan Error Jelas Saat Kuota Pertemuan Habis (`0`) (sekitar baris **360–373**)
-Tepat setelah pengecekan `if (! $classroom->schedule->isScheduledForDate($today))` (baris **364**) dan sebelum `$created = $generator->generateForSchedule(...)`, tambahkan:
+        $format = $validated['format'] ?? 'xlsx';
+        $startDate = $validated['start_date'];
+        $endDate = $validated['end_date'];
 
-```php
-        if ($classroom->total_meetings !== null && $classroom->total_meetings <= 0) {
-            return redirect()
-                ->route('admin.classrooms.schedule.edit', $classroom->id)
-                ->with('error', 'Jumlah pertemuan classroom ini sudah habis (0). Tambahkan jumlah pertemuan di Edit Classroom terlebih dahulu.');
+        if ($format === 'csv') {
+            return $exportService->exportCsv($startDate, $endDate);
         }
+
+        return $exportService->exportXlsx($startDate, $endDate);
+    }
 ```
 
 ---
 
-### Checkpoint 1: Cek Syntax PHP & Test Eksisting
+### Checkpoint 1: Verifikasi Syntax, Route, & Test Export Lama
 
-Jalankan perintah berikut sebelum menyentuh view untuk memastikan tidak ada syntax error dan seluruh 37 test lama tetap hijau:
+Jalankan perintah berikut untuk memastikan tidak ada syntax error, route terdaftar benar, dan export presensi per mentor yang lama (`AdminMentorAttendanceExportTest`) tidak rusak:
 
 ```bash
-php -l app/Models/Classroom.php && \
-php -l app/Http/Controllers/Admin/ClassroomController.php && \
+php -l app/Services/SimpleXlsxBuilder.php && \
+php -l app/Services/ClassroomAttendanceRecapExportService.php && \
 php -l app/Http/Controllers/Admin/ClassroomScheduleController.php && \
-php -l app/Services/ClassroomAttendanceGeneratorService.php && \
-php artisan test \
-  tests/Feature/ClassroomModuleTest.php \
-  tests/Feature/ClassroomScheduleAttendanceTest.php \
-  tests/Feature/AdminClassroomTodaySchedulesTest.php \
-  tests/Feature/ClassroomScheduleTimeTest.php
+php artisan route:list --name=admin.classrooms.attendances.export && \
+php artisan test tests/Feature/AdminMentorAttendanceExportTest.php
 ```
 
-Pastikan semua test eksisting **PASS** sebelum lanjut ke Task 6!
+Pastikan semua **PASS** sebelum lanjut ke Task 5!
 
 ---
 
-### Task 6: Update Form Create & Edit Classroom (`resources/views/admin/classrooms/_form.blade.php`)
-
-Buka `resources/views/admin/classrooms/_form.blade.php`:
-
-#### 6.1. Tambahkan Input **Jumlah Pertemuan** di Card 1 ("Informasi Classroom")
-Tepat setelah blok `<div class="form-group">` untuk `classroomDescription` (sekitar baris **66**) dan sebelum blok `Jadwal Jam Kelas (WIB)`, sisipkan:
-
-```blade
-        <div class="form-group">
-            <label for="classroomTotalMeetings">Jumlah Pertemuan <span style="font-size: 0.78rem; color: var(--text-secondary);">(Opsional)</span></label>
-            <input type="number"
-                   id="classroomTotalMeetings"
-                   name="total_meetings"
-                   class="form-input"
-                   min="0"
-                   max="10000"
-                   step="1"
-                   value="{{ ($isEdit && $classroom->total_meetings !== null) ? $classroom->total_meetings : '' }}"
-                   placeholder="Contoh: 12 (kosongkan jika tidak dibatasi)">
-            <small style="color: var(--text-secondary); display: block; margin-top: 4px; font-size: 0.8rem;">
-                <i class="fas fa-info-circle" style="margin-right: 4px;"></i>
-                Otomatis berkurang <strong>1</strong> setiap kali presensi digenerate, dan bertambah <strong>1</strong> jika transaksi presensi dihapus. Kosongkan jika tidak dibatasi.
-            </small>
-            <span class="error-msg" id="error-total_meetings" style="color: #ef4444; font-size: 0.82rem; display: none; margin-top: 4px;"></span>
-        </div>
-```
-
-#### 6.2. Sertakan `total_meetings` dalam Payload Submit JavaScript (sekitar baris **695–704**)
-Temukan baris pembuatan `const payload = { ... };` pada listener `submit`, lalu ubah menjadi:
-
-```javascript
-        const totalMeetingsRaw = document.getElementById('classroomTotalMeetings').value.trim();
-
-        const payload = {
-            name: document.getElementById('classroomName').value,
-            description: document.getElementById('classroomDescription').value,
-            total_meetings: totalMeetingsRaw === '' ? null : Number(totalMeetingsRaw),
-            is_active: document.getElementById('classroomIsActive').checked,
-            start_time: document.getElementById('classroomStartTime').value || null,
-            end_time: document.getElementById('classroomEndTime').value || null,
-            mentor_ids: Array.from(selectedMentors.keys()),
-            priority_mentor_id: priorityMentorId ? Number(priorityMentorId) : null,
-            student_ids: Array.from(selectedStudents.keys())
-        };
-```
-
-> **Perhatian:** Jangan ganti `totalMeetingsRaw === '' ? null : Number(totalMeetingsRaw)` dengan `Number(...) || null` agar input `0` tetap terkirim sebagai angka `0`, bukan `null`!
-
----
-
-### Task 7: Tampilkan Jumlah Pertemuan di Daftar Classroom (`resources/views/admin/classrooms/index.blade.php`)
+### Task 5: Tambahkan Tombol Export & Modal Filter Tanggal di `resources/views/admin/classrooms/index.blade.php`
 
 Buka `resources/views/admin/classrooms/index.blade.php`:
 
-#### 7.1. Tambahkan Header Kolom `PERTEMUAN` di `<thead>` (sekitar baris **49–51**)
-Ubah:
-```blade
-                    <th style="width: 130px; text-align: center;">SISWA</th>
-                    <th style="width: 130px; text-align: center;">STATUS</th>
-```
-Menjadi:
-```blade
-                    <th style="width: 130px; text-align: center;">SISWA</th>
-                    <th style="width: 140px; text-align: center;">PERTEMUAN</th>
-                    <th style="width: 130px; text-align: center;">STATUS</th>
-```
+#### 5.1. Tambahkan Tombol **Export Excel** & **Export CSV** di Baris Aksi (sekitar baris **32–39**)
+Tepat di atas `<a href="{{ route('admin.classrooms.today-schedules.index') }}" ...>`, sisipkan 2 tombol berikut:
 
-#### 7.2. Tambahkan Sel Kolom `PERTEMUAN` di `<tbody>` (tepat setelah sel `SISWA`, sekitar baris **99–104**)
-Sisipkan `<td>` berikut setelah sel `{{ number_format($classroom->students_count) }} Siswa`:
 ```blade
-                    <td style="text-align: center;">
-                        @if($classroom->total_meetings !== null)
-                            @if($classroom->total_meetings > 0)
-                                <span class="badge" style="background: rgba(13, 148, 136, 0.12); color: #0f766e; font-weight: 600;">
-                                    {{ number_format($classroom->total_meetings) }} Pertemuan
-                                </span>
-                            @else
-                                <span class="badge" style="background: rgba(239, 68, 68, 0.12); color: #dc2626; font-weight: 600;">
-                                    0 Pertemuan
-                                </span>
-                            @endif
-                        @else
-                            <span style="color: var(--text-secondary); font-size: 0.85rem;">-</span>
-                        @endif
-                    </td>
+            <button type="button"
+                    onclick="openExportAttendanceModal('xlsx')"
+                    class="btn-primary"
+                    style="flex-shrink: 0; background: #059669;">
+                <i class="fas fa-file-excel"></i> Export Excel
+            </button>
+
+            <button type="button"
+                    onclick="openExportAttendanceModal('csv')"
+                    class="btn-primary"
+                    style="flex-shrink: 0; background: #ffffff; color: #0f766e; border: 1px solid #0f766e;">
+                <i class="fas fa-file-csv"></i> Export CSV
+            </button>
 ```
 
-#### 7.3. Ubah `colspan="6"` Menjadi `colspan="7"` pada Baris `@empty` (sekitar baris **128**)
-Ubah:
-```blade
-                    <td colspan="6" style="text-align: center; padding: 40px; color: var(--text-secondary);">
-```
-Menjadi:
-```blade
-                    <td colspan="7" style="text-align: center; padding: 40px; color: var(--text-secondary);">
-```
+#### 5.2. Tambahkan Modal Filter Tanggal Export (sebelum tag `<style>` / `@endsection`, sekitar baris **150**)
+Tepat setelah penutup `</div>` card Daftar Classroom (sebelum `<style>`), tambahkan markup modal berikut:
 
----
-
-### Task 8: Tampilkan Badge Jumlah Pertemuan di Detail Classroom & Halaman Setting Jadwal
-
-#### 8.1. `resources/views/admin/classrooms/show.blade.php` (sekitar baris **38–46**)
-Di dalam kartu ringkasan Classroom (tepat setelah badge `{{ number_format($totalStudentsCount) }} Siswa`), tambahkan:
 ```blade
-                @if($classroom->total_meetings !== null)
-                    <span class="badge" style="padding: 5px 12px; font-weight: 600; {{ $classroom->total_meetings > 0 ? 'background: rgba(13, 148, 136, 0.12); color: #0f766e;' : 'background: rgba(239, 68, 68, 0.12); color: #dc2626;' }}">
-                        <i class="fas fa-calendar-alt" style="margin-right: 5px;"></i>{{ number_format($classroom->total_meetings) }} Pertemuan
+@php
+    $defaultExportStartDate = now('Asia/Jakarta')->startOfMonth()->toDateString();
+    $defaultExportEndDate = now('Asia/Jakarta')->endOfMonth()->toDateString();
+@endphp
+
+<!-- Modal Filter Export Rekap Presensi (Excel / CSV) -->
+<div class="modal-overlay" id="exportAttendanceModal">
+    <div class="modal-content glass animate-fade-in" style="max-width: 500px; width: 92%; text-align: left;">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 18px;">
+            <div>
+                <h3 id="exportModalTitle" style="font-family: 'Outfit', sans-serif; margin: 0;">Export Rekap Presensi</h3>
+                <p style="color: var(--text-secondary); font-size: 0.85rem; margin: 4px 0 0 0;">
+                    Pilih rentang tanggal pertemuan untuk diekspor (baris = tanggal, kolom = mentor).
+                </p>
+            </div>
+            <button type="button" class="btn-icon" onclick="closeExportAttendanceModal()" title="Tutup">
+                <i class="fas fa-times"></i>
+            </button>
+        </div>
+
+        <form id="exportAttendanceForm" onsubmit="submitExportAttendance(event)">
+            <input type="hidden" id="exportFormatInput" name="format" value="xlsx">
+
+            <div class="form-group">
+                <label for="exportStartDate">Tanggal Mulai <span style="color: #ef4444;">*</span></label>
+                <input type="date"
+                       id="exportStartDate"
+                       name="start_date"
+                       class="form-input"
+                       value="{{ $defaultExportStartDate }}"
+                       required>
+            </div>
+
+            <div class="form-group">
+                <label for="exportEndDate">Tanggal Akhir <span style="color: #ef4444;">*</span></label>
+                <input type="date"
+                       id="exportEndDate"
+                       name="end_date"
+                       class="form-input"
+                       value="{{ $defaultExportEndDate }}"
+                       required>
+                <small style="color: var(--text-secondary); display: block; margin-top: 4px;">
+                    Rentang maksimal 366 hari. Baris paling bawah berisi <strong>TOTAL PERTEMUAN</strong> per mentor.
+                </small>
+            </div>
+
+            <div id="exportColorLegend" style="padding: 12px 14px; border-radius: 10px; background: #f8fafc; border: 1px solid var(--glass-border); margin-bottom: 18px; font-size: 0.82rem; color: var(--text-secondary);">
+                <div style="font-weight: 600; color: var(--text-primary); margin-bottom: 6px;">Keterangan Warna Excel:</div>
+                <div style="display: flex; gap: 14px; flex-wrap: wrap; align-items: center;">
+                    <span style="display: inline-flex; align-items: center; gap: 6px;">
+                        <span style="width: 14px; height: 14px; border-radius: 4px; background: #bbf7d0; border: 1px solid #86efac; display: inline-block;"></span>
+                        Sudah Presensi
                     </span>
-                @endif
+                    <span style="display: inline-flex; align-items: center; gap: 6px;">
+                        <span style="width: 14px; height: 14px; border-radius: 4px; background: #fef08a; border: 1px solid #fde047; display: inline-block;"></span>
+                        Ada Jadwal (Belum Presensi)
+                    </span>
+                </div>
+            </div>
+
+            <div style="display: flex; justify-content: flex-end; gap: 10px;">
+                <button type="button"
+                        class="btn-primary"
+                        style="background: #ffffff; color: var(--text-primary); border: 1px solid var(--glass-border);"
+                        onclick="closeExportAttendanceModal()">
+                    Batal
+                </button>
+                <button type="submit" id="confirmExportBtn" class="btn-primary" style="background: #059669;">
+                    <i class="fas fa-download"></i> Download Excel
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
 ```
 
-#### 8.2. `resources/views/admin/classrooms/schedule.blade.php` (sekitar baris **45–50**)
-Di dalam Card 1 (`Master Jadwal — {{ $classroom->name }}`), tampilkan badge sisa pertemuan jika `total_meetings !== null`:
-```blade
-    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 4px;">
-        <h3 style="font-family: 'Outfit', sans-serif; margin: 0;">Master Jadwal — {{ $classroom->name }}</h3>
-        @if($classroom->total_meetings !== null)
-            <span class="badge" style="padding: 6px 12px; font-weight: 600; {{ $classroom->total_meetings > 0 ? 'background: rgba(13, 148, 136, 0.12); color: #0f766e;' : 'background: rgba(239, 68, 68, 0.12); color: #dc2626;' }}">
-                <i class="fas fa-calendar-alt" style="margin-right: 5px;"></i>Sisa Kuota: {{ number_format($classroom->total_meetings) }} Pertemuan
-            </span>
-        @endif
-    </div>
+#### 5.3. Tambahkan Script Handler Modal di `@push('scripts')` (bagian bawah `index.blade.php`)
+Di dalam tag `<script> ... </script>` (setelah fungsi `deleteClassroom`), tambahkan:
+
+```javascript
+    const exportRecapBaseUrl = "{{ route('admin.classrooms.attendances.export') }}";
+
+    function openExportAttendanceModal(format) {
+        const safeFormat = format === 'csv' ? 'csv' : 'xlsx';
+        const isExcel = safeFormat === 'xlsx';
+
+        document.getElementById('exportFormatInput').value = safeFormat;
+        document.getElementById('exportModalTitle').innerText = isExcel
+            ? 'Export Rekap Presensi (Excel)'
+            : 'Export Rekap Presensi (CSV)';
+
+        const legendEl = document.getElementById('exportColorLegend');
+        if (legendEl) {
+            legendEl.style.display = isExcel ? 'block' : 'none';
+        }
+
+        const confirmBtn = document.getElementById('confirmExportBtn');
+        if (confirmBtn) {
+            confirmBtn.style.background = isExcel ? '#059669' : '#0f766e';
+            confirmBtn.innerHTML = isExcel
+                ? '<i class="fas fa-file-excel"></i> Download Excel'
+                : '<i class="fas fa-file-csv"></i> Download CSV';
+        }
+
+        document.getElementById('exportAttendanceModal').classList.add('active');
+    }
+
+    function closeExportAttendanceModal() {
+        document.getElementById('exportAttendanceModal').classList.remove('active');
+    }
+
+    function submitExportAttendance(event) {
+        event.preventDefault();
+
+        const format = document.getElementById('exportFormatInput').value || 'xlsx';
+        const startDate = document.getElementById('exportStartDate').value;
+        const endDate = document.getElementById('exportEndDate').value;
+
+        if (!startDate || !endDate) {
+            showToast('Tanggal mulai dan tanggal akhir wajib diisi.', 'error');
+            return;
+        }
+
+        if (endDate < startDate) {
+            showToast('Tanggal akhir harus sama atau setelah tanggal mulai.', 'error');
+            return;
+        }
+
+        const startMs = new Date(`${startDate}T00:00:00`).getTime();
+        const endMs = new Date(`${endDate}T00:00:00`).getTime();
+        const diffDays = Math.round((endMs - startMs) / (1000 * 60 * 60 * 24));
+        if (diffDays > 366) {
+            showToast('Rentang tanggal export maksimal 366 hari.', 'error');
+            return;
+        }
+
+        const params = new URLSearchParams({
+            format: format,
+            start_date: startDate,
+            end_date: endDate
+        });
+
+        closeExportAttendanceModal();
+        window.location.href = `${exportRecapBaseUrl}?${params.toString()}`;
+    }
+
+    // Tutup modal jika klik area overlay di luar kotak modal
+    document.getElementById('exportAttendanceModal').addEventListener('click', function(e) {
+        if (e.target === this) {
+            closeExportAttendanceModal();
+        }
+    });
 ```
-*(Gantikan baris `<h3 style="font-family: 'Outfit', sans-serif; margin-bottom: 4px;">Master Jadwal — {{ $classroom->name }}</h3>` yang lama dengan blok di atas.)*
 
 ---
 
-### Task 9: Buat Automated Feature Test `tests/Feature/ClassroomTotalMeetingsTest.php`
+### Task 6: Buat Automated Feature Test `tests/Feature/AdminClassroomRecapExportTest.php`
 
-Buat file baru `tests/Feature/ClassroomTotalMeetingsTest.php` dengan isi lengkap berikut:
+Buat file baru `tests/Feature/AdminClassroomRecapExportTest.php` dengan isi lengkap berikut:
 
 ```php
 <?php
@@ -644,327 +925,359 @@ use App\Models\Classroom;
 use App\Models\ClassroomAttendance;
 use App\Models\ClassroomSchedule;
 use App\Models\User;
-use Carbon\Carbon;
+use App\Services\SimpleXlsxBuilder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Http\UploadedFile;
-use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
-class ClassroomTotalMeetingsTest extends TestCase
+class AdminClassroomRecapExportTest extends TestCase
 {
     use RefreshDatabase;
 
     protected User $superAdmin;
-    protected User $mentor1;
-    protected User $student1;
+    protected User $mentorAndi;
+    protected User $mentorBudi;
+    protected User $regularAdmin;
+    protected User $student;
 
     protected function setUp(): void
     {
         parent::setUp();
 
         $this->superAdmin = User::factory()->create(['role' => 'superadmin', 'name' => 'Super Admin']);
-        $this->mentor1 = User::factory()->create(['role' => 'admin_sesi', 'name' => 'Mentor Pertama']);
-        $this->student1 = User::factory()->create(['role' => 'basic', 'name' => 'Siswa Satu']);
+        $this->mentorAndi = User::factory()->create(['role' => 'admin_sesi', 'name' => 'Andi Mentor']);
+        $this->mentorBudi = User::factory()->create(['role' => 'admin_sesi', 'name' => 'Budi Mentor']);
+        $this->regularAdmin = User::factory()->create(['role' => 'admin', 'name' => 'Admin Biasa']);
+        $this->student = User::factory()->create(['role' => 'basic', 'name' => 'Siswa Satu']);
     }
 
-    public function test_create_and_edit_classroom_with_total_meetings_and_display_in_list_and_detail(): void
+    public function test_classrooms_index_displays_export_buttons_and_filter_modal(): void
     {
-        // Form create menampilkan input total_meetings
-        $this->actingAs($this->superAdmin)
-            ->get(route('admin.classrooms.create'))
-            ->assertOk()
-            ->assertSee('name="total_meetings"', false);
-
-        // Create classroom dengan total_meetings = 12
-        $this->actingAs($this->superAdmin)
-            ->postJson(route('admin.classrooms.store'), [
-                'name' => 'Kelas Intensif 12x',
-                'description' => 'Paket 12 pertemuan',
-                'total_meetings' => 12,
-                'is_active' => true,
-                'mentor_ids' => [$this->mentor1->id],
-                'priority_mentor_id' => $this->mentor1->id,
-            ])
-            ->assertCreated()
-            ->assertJsonPath('status', 'success');
-
-        $classroom = Classroom::where('name', 'Kelas Intensif 12x')->firstOrFail();
-        $this->assertSame(12, $classroom->total_meetings);
-
-        // Tampil di daftar classroom (/admin/classrooms) & detail (/admin/classrooms/{id}) & form edit
         $this->actingAs($this->superAdmin)
             ->get(route('admin.classrooms.index'))
             ->assertOk()
-            ->assertSee('PERTEMUAN')
-            ->assertSee('12 Pertemuan');
-
-        $this->actingAs($this->superAdmin)
-            ->get(route('admin.classrooms.show', $classroom->id))
-            ->assertOk()
-            ->assertSee('12 Pertemuan');
-
-        $this->actingAs($this->superAdmin)
-            ->get(route('admin.classrooms.edit', $classroom->id))
-            ->assertOk()
-            ->assertSee('name="total_meetings"', false)
-            ->assertSee('value="12"', false);
-
-        // Edit classroom menjadi total_meetings = 0 (nilai 0 harus tersimpan sebagai 0, bukan null)
-        $this->actingAs($this->superAdmin)
-            ->putJson(route('admin.classrooms.update', $classroom->id), [
-                'name' => 'Kelas Intensif 12x',
-                'description' => 'Paket habis',
-                'total_meetings' => 0,
-                'is_active' => true,
-                'mentor_ids' => [$this->mentor1->id],
-                'priority_mentor_id' => $this->mentor1->id,
-                'student_ids' => [],
-            ])
-            ->assertOk();
-
-        $this->assertSame(0, $classroom->fresh()->total_meetings);
-
-        $this->actingAs($this->superAdmin)
-            ->get(route('admin.classrooms.index'))
-            ->assertOk()
-            ->assertSee('0 Pertemuan');
-
-        // Edit classroom tanpa key total_meetings (backward compatibility) -> nilai lama tidak hilang
-        $this->actingAs($this->superAdmin)
-            ->putJson(route('admin.classrooms.update', $classroom->id), [
-                'name' => 'Kelas Intensif Renamed',
-                'is_active' => true,
-            ])
-            ->assertOk();
-
-        $this->assertSame(0, $classroom->fresh()->total_meetings);
-
-        // Edit classroom dengan total_meetings = null -> kembali tidak dibatasi
-        $this->actingAs($this->superAdmin)
-            ->putJson(route('admin.classrooms.update', $classroom->id), [
-                'name' => 'Kelas Intensif Unlimited',
-                'total_meetings' => null,
-                'is_active' => true,
-            ])
-            ->assertOk();
-
-        $this->assertNull($classroom->fresh()->total_meetings);
+            ->assertSee('Export Excel')
+            ->assertSee('Export CSV')
+            ->assertSee('id="exportAttendanceModal"', false)
+            ->assertSee('id="exportStartDate"', false)
+            ->assertSee('id="exportEndDate"', false)
+            ->assertSee(route('admin.classrooms.attendances.export'), false);
     }
 
-    public function test_total_meetings_validation_rejects_negative_and_non_integer(): void
+    public function test_only_superadmin_can_access_classroom_recap_export(): void
     {
-        $classroom = Classroom::create([
-            'name' => 'Kelas Validasi Kuota',
-            'total_meetings' => 5,
-            'is_active' => true,
-        ]);
+        $params = [
+            'format' => 'xlsx',
+            'start_date' => '2026-12-01',
+            'end_date' => '2026-12-03',
+        ];
 
-        // Nilai negatif ditolak pada store
-        $this->actingAs($this->superAdmin)
-            ->postJson(route('admin.classrooms.store'), [
-                'name' => 'Kelas Negatif',
-                'total_meetings' => -1,
-            ])
-            ->assertStatus(422);
+        $this->get(route('admin.classrooms.attendances.export', $params))
+            ->assertRedirect(route('login'));
 
-        // Nilai non-integer ditolak pada store
-        $this->actingAs($this->superAdmin)
-            ->postJson(route('admin.classrooms.store'), [
-                'name' => 'Kelas String',
-                'total_meetings' => 'dua belas',
-            ])
-            ->assertStatus(422);
-
-        // Nilai negatif ditolak pada update
-        $this->actingAs($this->superAdmin)
-            ->putJson(route('admin.classrooms.update', $classroom->id), [
-                'name' => 'Kelas Validasi Kuota',
-                'total_meetings' => -5,
-                'is_active' => true,
-            ])
-            ->assertStatus(422);
-
-        $this->assertSame(5, $classroom->fresh()->total_meetings);
+        foreach ([$this->student, $this->mentorAndi, $this->regularAdmin] as $user) {
+            $this->actingAs($user)
+                ->get(route('admin.classrooms.attendances.export', $params))
+                ->assertForbidden();
+        }
     }
 
-    public function test_generating_attendance_decrements_total_meetings_and_stops_at_zero(): void
+    public function test_export_validates_required_dates_range_and_format(): void
     {
-        $classroom = Classroom::create([
-            'name' => 'Kelas Kuota 2',
-            'total_meetings' => 2,
-            'is_active' => true,
-        ]);
-        $classroom->mentors()->attach($this->mentor1->id, ['is_priority' => true]);
+        // Tanpa start_date & end_date -> gagal validasi
+        $this->actingAs($this->superAdmin)
+            ->get(route('admin.classrooms.attendances.export', ['format' => 'xlsx']))
+            ->assertSessionHasErrors(['start_date', 'end_date']);
 
-        ClassroomSchedule::create([
-            'classroom_id' => $classroom->id,
-            'mentor_id' => $this->mentor1->id,
-            'is_monday' => true,
-            'is_tuesday' => true,
-            'is_wednesday' => true,
-        ]);
+        // end_date < start_date -> gagal validasi
+        $this->actingAs($this->superAdmin)
+            ->get(route('admin.classrooms.attendances.export', [
+                'format' => 'xlsx',
+                'start_date' => '2026-12-10',
+                'end_date' => '2026-12-05',
+            ]))
+            ->assertSessionHasErrors('end_date');
 
-        // 1. Senin 2026-12-14 -> generate berhasil, kuota 2 -> 1
-        $this->artisan('classroom:generate-daily-attendances', ['--date' => '2026-12-14'])
-            ->assertSuccessful();
+        // Format tidak valid -> gagal validasi
+        $this->actingAs($this->superAdmin)
+            ->get(route('admin.classrooms.attendances.export', [
+                'format' => 'pdf',
+                'start_date' => '2026-12-01',
+                'end_date' => '2026-12-05',
+            ]))
+            ->assertSessionHasErrors('format');
 
-        $this->assertDatabaseCount('classroom_attendances', 1);
-        $this->assertSame(1, $classroom->fresh()->total_meetings);
-
-        // 2. Jalankan ulang di tanggal yang sama (idempotent) -> kuota TETAP 1 (tidak double decrement)
-        $this->artisan('classroom:generate-daily-attendances', ['--date' => '2026-12-14'])
-            ->assertSuccessful();
-
-        $this->assertDatabaseCount('classroom_attendances', 1);
-        $this->assertSame(1, $classroom->fresh()->total_meetings);
-
-        // 3. Selasa 2026-12-15 -> generate berhasil, kuota 1 -> 0
-        $this->artisan('classroom:generate-daily-attendances', ['--date' => '2026-12-15'])
-            ->assertSuccessful();
-
-        $this->assertDatabaseCount('classroom_attendances', 2);
-        $this->assertSame(0, $classroom->fresh()->total_meetings);
-
-        // 4. Rabu 2026-12-16 -> kuota 0 (habis), TIDAK boleh generate & kuota TETAP 0 (tidak minus)
-        $this->artisan('classroom:generate-daily-attendances', ['--date' => '2026-12-16'])
-            ->assertSuccessful();
-
-        $this->assertDatabaseCount('classroom_attendances', 2);
-        $this->assertSame(0, $classroom->fresh()->total_meetings);
+        // Rentang lebih dari 366 hari -> gagal validasi
+        $this->actingAs($this->superAdmin)
+            ->get(route('admin.classrooms.attendances.export', [
+                'format' => 'csv',
+                'start_date' => '2025-01-01',
+                'end_date' => '2026-12-31',
+            ]))
+            ->assertSessionHasErrors('end_date');
     }
 
-    public function test_manual_generate_today_decrements_total_meetings_and_shows_error_when_exhausted(): void
+    public function test_export_xlsx_builds_matrix_with_comma_join_green_yellow_colors_and_total_row(): void
     {
-        $today = now('Asia/Jakarta');
-        $dayColumn = ClassroomSchedule::columnForDate($today);
+        $classMath = Classroom::create(['name' => 'Kelas Matematika', 'is_active' => true]);
+        $classPhysics = Classroom::create(['name' => 'Kelas Fisika', 'is_active' => true]);
+        $classChem = Classroom::create(['name' => 'Kelas Kimia', 'is_active' => true]);
 
-        // 1. Classroom dengan kuota 1 -> generate manual berhasil, kuota menjadi 0
-        $classroom = Classroom::create([
-            'name' => 'Kelas Manual Kuota 1',
-            'total_meetings' => 1,
-            'is_active' => true,
+        $schedMath = ClassroomSchedule::create(['classroom_id' => $classMath->id, 'mentor_id' => $this->mentorAndi->id]);
+        $schedPhysics = ClassroomSchedule::create(['classroom_id' => $classPhysics->id, 'mentor_id' => $this->mentorAndi->id]);
+        $schedChem = ClassroomSchedule::create(['classroom_id' => $classChem->id, 'mentor_id' => $this->mentorBudi->id]);
+
+        // 2026-12-01 (Selasa):
+        // - Andi: 2 kelas (Matematika & Fisika), KEDUANYA sudah presensi -> teks dipisah ", " & warna HIJAU
+        // - Budi: 1 kelas (Kimia), BELUM presensi -> warna KUNING
+        ClassroomAttendance::create([
+            'schedule_id' => $schedMath->id,
+            'classroom_id' => $classMath->id,
+            'mentor_id' => $this->mentorAndi->id,
+            'meeting_date' => '2026-12-01',
+            'submitted_at' => '2026-12-01 19:30:00',
         ]);
-        $classroom->mentors()->attach($this->mentor1->id, ['is_priority' => true]);
-
-        ClassroomSchedule::create([
-            'classroom_id' => $classroom->id,
-            'mentor_id' => $this->mentor1->id,
-            $dayColumn => true,
+        ClassroomAttendance::create([
+            'schedule_id' => $schedPhysics->id,
+            'classroom_id' => $classPhysics->id,
+            'mentor_id' => $this->mentorAndi->id,
+            'meeting_date' => '2026-12-01',
+            'submitted_at' => '2026-12-01 20:45:00',
         ]);
-
-        $this->actingAs($this->superAdmin)
-            ->post(route('admin.classrooms.schedule.generate-today', $classroom->id))
-            ->assertRedirect(route('admin.classrooms.schedule.edit', $classroom->id))
-            ->assertSessionHas('success');
-
-        $this->assertSame(0, $classroom->fresh()->total_meetings);
-        $this->assertDatabaseCount('classroom_attendances', 1);
-
-        // 2. Classroom dengan kuota 0 -> generate manual ditolak dengan flash error kuota habis
-        $classroomZero = Classroom::create([
-            'name' => 'Kelas Manual Habis',
-            'total_meetings' => 0,
-            'is_active' => true,
-        ]);
-        $classroomZero->mentors()->attach($this->mentor1->id, ['is_priority' => true]);
-
-        ClassroomSchedule::create([
-            'classroom_id' => $classroomZero->id,
-            'mentor_id' => $this->mentor1->id,
-            $dayColumn => true,
-        ]);
-
-        $this->actingAs($this->superAdmin)
-            ->post(route('admin.classrooms.schedule.generate-today', $classroomZero->id))
-            ->assertRedirect(route('admin.classrooms.schedule.edit', $classroomZero->id))
-            ->assertSessionHas('error', 'Jumlah pertemuan classroom ini sudah habis (0). Tambahkan jumlah pertemuan di Edit Classroom terlebih dahulu.');
-
-        $this->assertSame(0, $classroomZero->fresh()->total_meetings);
-        $this->assertDatabaseCount('classroom_attendances', 1);
-    }
-
-    public function test_deleting_attendance_transaction_increments_total_meetings_for_pending_and_submitted(): void
-    {
-        Storage::fake('public');
-
-        $classroom = Classroom::create([
-            'name' => 'Kelas Refund Kuota',
-            'total_meetings' => 0,
-            'is_active' => true,
-        ]);
-        $classroom->mentors()->attach($this->mentor1->id, ['is_priority' => true]);
-
-        $schedule = ClassroomSchedule::create([
-            'classroom_id' => $classroom->id,
-            'mentor_id' => $this->mentor1->id,
-            'is_monday' => true,
-        ]);
-
-        $pending = ClassroomAttendance::create([
-            'schedule_id' => $schedule->id,
-            'classroom_id' => $classroom->id,
-            'mentor_id' => $this->mentor1->id,
-            'meeting_date' => '2026-12-14',
+        ClassroomAttendance::create([
+            'schedule_id' => $schedChem->id,
+            'classroom_id' => $classChem->id,
+            'mentor_id' => $this->mentorBudi->id,
+            'meeting_date' => '2026-12-01',
             'submitted_at' => null,
         ]);
 
-        $zoomPath = UploadedFile::fake()->image('zoom.png')->store('attendances/zoom', 'public');
-        $submitted = ClassroomAttendance::create([
-            'schedule_id' => $schedule->id,
-            'classroom_id' => $classroom->id,
-            'mentor_id' => $this->mentor1->id,
-            'meeting_date' => '2026-12-15',
-            'screenshoot_zoom' => $zoomPath,
-            'link_materi' => 'https://drive.google.com/materi',
-            'submitted_at' => Carbon::now(),
+        // 2026-12-02 (Rabu):
+        // - Andi: 2 kelas campuran (1 sudah presensi, 1 belum presensi) -> warna KUNING, total +1
+        // - Budi: kosong -> warna DEFAULT (putih)
+        ClassroomAttendance::create([
+            'schedule_id' => $schedMath->id,
+            'classroom_id' => $classMath->id,
+            'mentor_id' => $this->mentorAndi->id,
+            'meeting_date' => '2026-12-02',
+            'submitted_at' => '2026-12-02 19:15:00',
+        ]);
+        ClassroomAttendance::create([
+            'schedule_id' => $schedPhysics->id,
+            'classroom_id' => $classPhysics->id,
+            'mentor_id' => $this->mentorAndi->id,
+            'meeting_date' => '2026-12-02',
+            'submitted_at' => null,
         ]);
 
-        // 1. Hapus transaksi Belum Absen -> kuota 0 -> 1
-        $this->actingAs($this->superAdmin)
-            ->deleteJson(route('admin.classrooms.attendances.destroy', [$classroom->id, $pending->id]))
-            ->assertOk()
-            ->assertJsonPath('status', 'success');
+        // 2026-12-03 (Kamis):
+        // - Budi: 1 kelas sudah presensi -> warna HIJAU, total +1
+        ClassroomAttendance::create([
+            'schedule_id' => $schedChem->id,
+            'classroom_id' => $classChem->id,
+            'mentor_id' => $this->mentorBudi->id,
+            'meeting_date' => '2026-12-03',
+            'submitted_at' => '2026-12-03 18:00:00',
+        ]);
 
-        $this->assertSame(1, $classroom->fresh()->total_meetings);
+        // Data di luar rentang filter (2026-12-05) -> TIDAK boleh masuk
+        ClassroomAttendance::create([
+            'schedule_id' => $schedMath->id,
+            'classroom_id' => $classMath->id,
+            'mentor_id' => $this->mentorAndi->id,
+            'meeting_date' => '2026-12-05',
+            'submitted_at' => '2026-12-05 19:00:00',
+        ]);
 
-        // 2. Hapus transaksi Sudah Absen -> kuota 1 -> 2 & file storage ikut terhapus
-        $this->actingAs($this->superAdmin)
-            ->deleteJson(route('admin.classrooms.attendances.destroy', [$classroom->id, $submitted->id]))
-            ->assertOk()
-            ->assertJsonPath('status', 'success');
+        $response = $this->actingAs($this->superAdmin)
+            ->get(route('admin.classrooms.attendances.export', [
+                'format' => 'xlsx',
+                'start_date' => '2026-12-01',
+                'end_date' => '2026-12-03',
+            ]));
 
-        $this->assertSame(2, $classroom->fresh()->total_meetings);
-        Storage::disk('public')->assertMissing($zoomPath);
+        $response->assertOk();
+        $this->assertStringContainsString(
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            (string) $response->headers->get('Content-Type')
+        );
+        $this->assertStringContainsString(
+            'Rekap_Presensi_Classroom_2026-12-01_sd_2026-12-03_',
+            (string) $response->headers->get('Content-Disposition')
+        );
+
+        $binary = $response->getContent();
+        $stylesXml = $this->extractZipEntry($binary, 'xl/styles.xml');
+        $this->assertNotNull($stylesXml);
+        $this->assertStringContainsString('FFBBF7D0', $stylesXml); // Warna Hijau
+        $this->assertStringContainsString('FFFEF08A', $stylesXml); // Warna Kuning
+
+        [$rows, $merges] = $this->extractXlsxCellsAndMerges($binary);
+
+        // Total baris: 2 header + 3 tanggal (1..3 Des) + 1 total = 6 baris
+        $this->assertCount(6, $rows);
+        $this->assertSame(['A1:A2', 'B1:B2', 'C1:D1', 'A6:B6'], $merges);
+
+        // Row 1 & Row 2: Header
+        $this->assertSame('Hari', $rows[0][0]['value']);
+        $this->assertSame('Tanggal', $rows[0][1]['value']);
+        $this->assertSame('Nama Mentor', $rows[0][2]['value']);
+        $this->assertSame('Andi Mentor', $rows[1][2]['value']);
+        $this->assertSame('Budi Mentor', $rows[1][3]['value']);
+
+        // Row 3: 2026-12-01 (Selasa)
+        $this->assertSame('Selasa', $rows[2][0]['value']);
+        $this->assertSame('2026-12-01', $rows[2][1]['value']);
+        $this->assertSame('Kelas Matematika, Kelas Fisika', $rows[2][2]['value']);
+        $this->assertSame(SimpleXlsxBuilder::STYLE_SUBMITTED_GREEN, $rows[2][2]['style']);
+        $this->assertSame('Kelas Kimia', $rows[2][3]['value']);
+        $this->assertSame(SimpleXlsxBuilder::STYLE_PENDING_YELLOW, $rows[2][3]['style']);
+
+        // Row 4: 2026-12-02 (Rabu) - Andi campuran (kuning), Budi kosong (default)
+        $this->assertSame('Rabu', $rows[3][0]['value']);
+        $this->assertSame('2026-12-02', $rows[3][1]['value']);
+        $this->assertSame('Kelas Matematika, Kelas Fisika', $rows[3][2]['value']);
+        $this->assertSame(SimpleXlsxBuilder::STYLE_PENDING_YELLOW, $rows[3][2]['style']);
+        $this->assertSame('', $rows[3][3]['value']);
+        $this->assertSame(SimpleXlsxBuilder::STYLE_DEFAULT, $rows[3][3]['style']);
+
+        // Row 5: 2026-12-03 (Kamis) - Budi submitted (hijau)
+        $this->assertSame('Kamis', $rows[4][0]['value']);
+        $this->assertSame('2026-12-03', $rows[4][1]['value']);
+        $this->assertSame('', $rows[4][2]['value']);
+        $this->assertSame('Kelas Kimia', $rows[4][3]['value']);
+        $this->assertSame(SimpleXlsxBuilder::STYLE_SUBMITTED_GREEN, $rows[4][3]['style']);
+
+        // Row 6 (paling bawah): TOTAL PERTEMUAN -> Andi = 3 (2 di tgl 1 + 1 di tgl 2), Budi = 1 (di tgl 3)
+        $this->assertSame('TOTAL PERTEMUAN', $rows[5][0]['value']);
+        $this->assertSame('3', $rows[5][2]['value']);
+        $this->assertSame('1', $rows[5][3]['value']);
+        $this->assertSame(SimpleXlsxBuilder::STYLE_TOTAL, $rows[5][0]['style']);
+        $this->assertSame(SimpleXlsxBuilder::STYLE_TOTAL, $rows[5][2]['style']);
     }
 
-    public function test_null_total_meetings_remains_null_on_generate_and_delete(): void
+    public function test_export_csv_builds_matching_matrix_and_total_row(): void
     {
-        $classroom = Classroom::create([
-            'name' => 'Kelas Tanpa Batas',
-            'total_meetings' => null,
-            'is_active' => true,
+        $classMath = Classroom::create(['name' => 'Kelas Matematika', 'is_active' => true]);
+        $classPhysics = Classroom::create(['name' => 'Kelas Fisika', 'is_active' => true]);
+
+        $schedMath = ClassroomSchedule::create(['classroom_id' => $classMath->id, 'mentor_id' => $this->mentorAndi->id]);
+        $schedPhysics = ClassroomSchedule::create(['classroom_id' => $classPhysics->id, 'mentor_id' => $this->mentorAndi->id]);
+
+        ClassroomAttendance::create([
+            'schedule_id' => $schedMath->id,
+            'classroom_id' => $classMath->id,
+            'mentor_id' => $this->mentorAndi->id,
+            'meeting_date' => '2026-12-01',
+            'submitted_at' => '2026-12-01 19:00:00',
         ]);
-        $classroom->mentors()->attach($this->mentor1->id, ['is_priority' => true]);
-
-        $schedule = ClassroomSchedule::create([
-            'classroom_id' => $classroom->id,
-            'mentor_id' => $this->mentor1->id,
-            'is_monday' => true,
+        ClassroomAttendance::create([
+            'schedule_id' => $schedPhysics->id,
+            'classroom_id' => $classPhysics->id,
+            'mentor_id' => $this->mentorAndi->id,
+            'meeting_date' => '2026-12-01',
+            'submitted_at' => '2026-12-01 20:00:00',
         ]);
 
-        // Generate presensi -> tetap NULL
-        $this->artisan('classroom:generate-daily-attendances', ['--date' => '2026-12-14'])
-            ->assertSuccessful();
+        $response = $this->actingAs($this->superAdmin)
+            ->get(route('admin.classrooms.attendances.export', [
+                'format' => 'csv',
+                'start_date' => '2026-12-01',
+                'end_date' => '2026-12-02',
+            ]));
 
-        $this->assertNull($classroom->fresh()->total_meetings);
-        $attendance = ClassroomAttendance::where('classroom_id', $classroom->id)->firstOrFail();
+        $response->assertOk();
+        $this->assertStringContainsString('text/csv', (string) $response->headers->get('Content-Type'));
 
-        // Hapus transaksi presensi -> tetap NULL (tidak berubah jadi 1)
-        $this->actingAs($this->superAdmin)
-            ->deleteJson(route('admin.classrooms.attendances.destroy', [$classroom->id, $attendance->id]))
-            ->assertOk();
+        $content = $response->streamedContent();
+        $this->assertStringStartsWith("\xEF\xBB\xBF", $content);
 
-        $this->assertNull($classroom->fresh()->total_meetings);
+        $rows = $this->parseCsv($content);
+
+        // 1 header + 2 tanggal + 1 TOTAL PERTEMUAN = 4 baris
+        $this->assertCount(4, $rows);
+        $this->assertSame(['Hari', 'Tanggal', 'Andi Mentor', 'Budi Mentor'], $rows[0]);
+        $this->assertSame(['Selasa', '2026-12-01', 'Kelas Matematika, Kelas Fisika', ''], $rows[1]);
+        $this->assertSame(['Rabu', '2026-12-02', '', ''], $rows[2]);
+        $this->assertSame(['TOTAL PERTEMUAN', '', '2', '0'], $rows[3]);
+    }
+
+    /**
+     * @return array<int, array<int, string>>
+     */
+    private function parseCsv(string $csvContent): array
+    {
+        $clean = preg_replace('/^\xEF\xBB\xBF/', '', $csvContent) ?? $csvContent;
+        $stream = fopen('php://memory', 'r+');
+        fwrite($stream, $clean);
+        rewind($stream);
+
+        $rows = [];
+        while (($row = fgetcsv($stream)) !== false) {
+            $rows[] = $row;
+        }
+        fclose($stream);
+
+        return $rows;
+    }
+
+    /**
+     * @return array{0: array<int, array<int, array{value: string, style: int}>>, 1: array<int, string>}
+     */
+    private function extractXlsxCellsAndMerges(string $zipBinary): array
+    {
+        $sheetXml = $this->extractZipEntry($zipBinary, 'xl/worksheets/sheet1.xml');
+        $this->assertNotNull($sheetXml);
+
+        $xml = simplexml_load_string($sheetXml);
+        $this->assertNotFalse($xml);
+
+        $rows = [];
+        foreach ($xml->sheetData->row as $rowNode) {
+            $rowCells = [];
+            foreach ($rowNode->c as $cellNode) {
+                $val = isset($cellNode->is->t)
+                    ? (string) $cellNode->is->t
+                    : (string) $cellNode->v;
+                $rowCells[] = [
+                    'value' => $val,
+                    'style' => (int) ($cellNode['s'] ?? 0),
+                ];
+            }
+            $rows[] = $rowCells;
+        }
+
+        $merges = [];
+        if (isset($xml->mergeCells->mergeCell)) {
+            foreach ($xml->mergeCells->mergeCell as $mergeNode) {
+                $merges[] = (string) $mergeNode['ref'];
+            }
+        }
+
+        return [$rows, $merges];
+    }
+
+    private function extractZipEntry(string $zipBinary, string $targetName): ?string
+    {
+        $pos = 0;
+        $len = strlen($zipBinary);
+
+        while ($pos + 30 <= $len && substr($zipBinary, $pos, 4) === "PK\x03\x04") {
+            $hdr = unpack(
+                'vver/vflag/vmethod/vmtime/vmdate/Vcrc/Vcsize/Vusize/vnamelen/vextralen',
+                substr($zipBinary, $pos + 4, 26)
+            );
+            $name = substr($zipBinary, $pos + 30, $hdr['namelen']);
+            $dataStart = $pos + 30 + $hdr['namelen'] + $hdr['extralen'];
+            $raw = substr($zipBinary, $dataStart, $hdr['csize']);
+
+            if ($name === $targetName) {
+                return $hdr['method'] === 8 ? gzinflate($raw) : $raw;
+            }
+
+            $pos = $dataStart + $hdr['csize'];
+        }
+
+        return null;
     }
 }
 ```
@@ -974,68 +1287,61 @@ class ClassroomTotalMeetingsTest extends TestCase
 ## 5. Checkpoint Final & Verifikasi Manual (QA Acceptance Criteria)
 
 ### 5.1. Automated Verification
-Jalankan seluruh test suite Classroom untuk memastikan semua test lama & baru **100% PASS**:
+Jalankan test baru bersama test export & classroom eksisting:
 
 ```bash
 php artisan test \
+  tests/Feature/AdminClassroomRecapExportTest.php \
+  tests/Feature/AdminMentorAttendanceExportTest.php \
   tests/Feature/ClassroomModuleTest.php \
-  tests/Feature/ClassroomScheduleAttendanceTest.php \
-  tests/Feature/AdminClassroomTodaySchedulesTest.php \
-  tests/Feature/ClassroomScheduleTimeTest.php \
-  tests/Feature/ClassroomTotalMeetingsTest.php \
-  tests/Feature/ParticipantClassroomActivityTest.php
+  tests/Feature/AdminClassroomTodaySchedulesTest.php
 ```
 
 Target: **0 failed, 0 errors**.
 
-### 5.2. Verifikasi Manual di Browser
-Jalankan server lokal (dan pastikan `php artisan migrate` sudah dijalankan pada MySQL), login sebagai **Superadmin**, lalu uji checklist berikut:
+### 5.2. Verifikasi Manual di Browser & Aplikasi Spreadsheet
+Jalankan server lokal (`php artisan serve`), login sebagai **Superadmin**, lalu uji checklist berikut:
 
-- [ ] **Create Classroom dengan Jumlah Pertemuan:**
-  1. Buka `http://localhost:8000/admin/classrooms/create`.
-  2. Pastikan muncul input **Jumlah Pertemuan** (`number`, min `0`).
-  3. Isi nama kelas, set **Jumlah Pertemuan** = `2`, lalu simpan.
-  4. Di `http://localhost:8000/admin/classrooms`, pastikan kolom **PERTEMUAN** menampilkan badge `2 Pertemuan`.
-- [ ] **Edit Classroom:**
-  1. Buka `http://localhost:8000/admin/classrooms/{id}/edit`.
-  2. Pastikan input **Jumlah Pertemuan** terisi `2`.
-  3. Ubah menjadi `1`, simpan, lalu cek di daftar classroom berubah menjadi `1 Pertemuan`.
-- [ ] **Generate Presensi Mengurangi 1:**
-  1. Buka `http://localhost:8000/admin/classrooms/{id}/schedule`.
-  2. Aktifkan checkbox hari ini, simpan jadwal, lalu klik **Generate Absensi Hari Ini**.
-  3. Pastikan muncul pesan sukses, badge sisa kuota berubah dari `1 Pertemuan` menjadi `0 Pertemuan` (berwarna merah), dan di daftar classroom tampil `0 Pertemuan`.
-  4. Jika diuji pada classroom lain dengan kuota `0` dan klik **Generate Absensi Hari Ini** $\rightarrow$ harus muncul pesan error *"Jumlah pertemuan classroom ini sudah habis (0)..."* dan tidak membuat baris presensi baru.
-- [ ] **Hapus Transaksi Presensi Menambah 1:**
-  1. Buka `http://localhost:8000/admin/classrooms/today-schedules`.
-  2. Klik ikon **Hapus (Trash)** pada transaksi presensi classroom yang tadi digenerate (`0 Pertemuan`).
-  3. Buka kembali `http://localhost:8000/admin/classrooms` $\rightarrow$ pastikan jumlah pertemuan otomatis kembali menjadi `1 Pertemuan`!
-- [ ] **Classroom Tanpa Batas (`NULL`):**
-  1. Buat classroom dengan field **Jumlah Pertemuan** dikosongkan.
-  2. Di daftar classroom tampil `-`.
-  3. Generate presensi & hapus presensi $\rightarrow$ jumlah pertemuan tetap `-` (`NULL`).
+- [ ] **Tombol & Modal di `/admin/classrooms`:**
+  1. Buka `http://localhost:8000/admin/classrooms`.
+  2. Pastikan muncul tombol **Export Excel** dan **Export CSV** di sebelah tombol **Lihat Jadwal**.
+  3. Klik **Export Excel** $\rightarrow$ modal terbuka dengan judul *Export Rekap Presensi (Excel)*, legenda warna hijau/kuning tampil, serta Tanggal Mulai & Tanggal Akhir terisi default bulan berjalan.
+  4. Klik **Export CSV** $\rightarrow$ modal terbuka dengan judul *Export Rekap Presensi (CSV)* dan tombol *Download CSV*.
+- [ ] **Validasi Modal:**
+  1. Set Tanggal Akhir lebih kecil dari Tanggal Mulai $\rightarrow$ muncul toast error dan tidak men-download.
+- [ ] **Verifikasi File Excel (`.xlsx`):**
+  1. Pilih rentang tanggal yang memiliki data presensi *Sudah Absen*, *Belum Absen*, dan mentor yang punya >1 classroom dalam 1 hari $\rightarrow$ klik **Download Excel**.
+  2. Buka file `.xlsx` di **Microsoft Excel / Google Sheets / LibreOffice Calc** $\rightarrow$ pastikan terbuka **tanpa peringatan file rusak**.
+  3. Pastikan baris header `Hari` & `Tanggal` ter-merge vertikal (`A1:A2`, `B1:B2`) dan `Nama Mentor` ter-merge horizontal lintas kolom mentor.
+  4. Pastikan tanggal berurut ke bawah sesuai filter dan nama mentor berjajar ke samping.
+  5. Pastikan sel dengan >1 classroom dalam 1 hari terpisah dengan koma (`, `).
+  6. Pastikan sel **Sudah Presensi** berwarna **Hijau** dan sel **Ada Jadwal Belum Presensi** berwarna **Kuning**.
+  7. Pastikan baris paling bawah sendiri menampilkan **`TOTAL PERTEMUAN`** dengan angka yang sesuai untuk tiap mentor.
+- [ ] **Verifikasi File CSV (`.csv`):**
+  1. Ulangi dengan **Export CSV**, buka file `.csv`, pastikan kolom dan baris `TOTAL PERTEMUAN` cocok dengan file Excel.
 
 ---
 
 ## 6. Risiko & Jebakan Umum (Agar Tidak Terjadi Bug)
 
-1. **Membuat Kolom `total_meetings` `NOT NULL DEFAULT 0`:**
-   - *Jebakan:* Semua classroom lama dan 37 test eksisting otomatis mendapat nilai `0` sehingga seluruh proses generate presensi harian berhenti bekerja.
-   - *Solusi:* Wajib `unsignedInteger('total_meetings')->nullable()`.
-2. **Double-Decrement Saat Generate Ulang di Tanggal yang Sama:**
-   - *Jebakan:* Mengurangi `total_meetings` sebelum cek `$alreadyExists` atau di luar `DB::transaction`, sehingga ketika command cron dijalankan 2 kali atau kena `UniqueConstraintViolationException`, kuota ikut berkurang padahal presensi tidak terbuat.
-   - *Solusi:* Bungkus pengecekan `$alreadyExists`, `ClassroomAttendance::create()`, dan `decrement('total_meetings', 1)` dalam **1 `DB::transaction`** dengan `lockForUpdate()`.
-3. **Nilai `total_meetings` Menjadi Minus (`-1`) atau Error Unsigned Out-of-Range MySQL:**
-   - *Jebakan:* Memanggil `decrement('total_meetings', 1)` ketika nilainya `0`. Di MySQL, kolom `UNSIGNED INT` akan melempar SQL error `Numeric value out of range: 1690 BIGINT UNSIGNED value is out of range`!
-   - *Solusi:* Selalu cek `if ($lockedClassroom->total_meetings !== null && $lockedClassroom->total_meetings <= 0) { return false; }` di dalam `DB::transaction` dengan `lockForUpdate()` sebelum `create()` dan `decrement()`.
-4. **Double-Increment Saat Hapus Transaksi Presensi:**
-   - *Jebakan:* Meng-increment `total_meetings` tanpa mengecek apakah row `classroom_attendances` benar-benar terhapus oleh request ini (misal tombol hapus diklik 2x cepat).
-   - *Solusi:* Gunakan `$deleted = ClassroomAttendance::where(...)->delete();` di dalam `DB::transaction`, dan hanya jalankan `increment` jika `$deleted > 0`.
-5. **Bug Angka `0` Dianggap Kosong (`null`) di JavaScript / PHP:**
-   - *Jebakan:* Menulis `Number(input.value) || null` di JS atau `empty($request->input('total_meetings'))` di PHP akan mengubah `0` menjadi `null`.
-   - *Solusi:* Di JS gunakan `raw === '' ? null : Number(raw)`. Di PHP gunakan `$raw === null || $raw === ''`.
-6. **Lupa Memperbarui `colspan` di `index.blade.php`:**
-   - *Jebakan:* Menambah kolom `PERTEMUAN` di `<thead>` & `<tbody>` tetapi lupa mengubah `<td colspan="6">` pada `@empty`, membuat layout tabel rusak saat belum ada data classroom.
-   - *Solusi:* Ubah menjadi `<td colspan="7">`.
-7. **Menghapus File Storage Sebelum Transaksi DB Commit:**
-   - *Jebakan:* Jika `Storage::disk('public')->delete(...)` dipanggil sebelum `DB::transaction`, lalu transaksi DB gagal/rollback, file bukti sudah terlanjur hilang permanen.
-   - *Solusi:* Simpan path file ke variabel dulu, jalankan `DB::transaction`, lalu hapus file di storage hanya setelah transaksi commit dan `$deletedRows > 0`.
+1. **Merusak Style Index `0` dan `1` di `SimpleXlsxBuilder::stylesXml()`:**
+   - *Jebakan:* Mengubah urutan `cellXfs` index `0` atau `1` akan merusak format export lama di `MentorAttendanceExportService` (`/admin/participants/{id}/attendances/export`).
+   - *Solusi:* Wajib mempertahankan `s="0"` & `s="1"` persis seperti semula, lalu tambahkan style baru di index `2..6`.
+2. **Merge Cell Tunggal `C1:C1` Saat Hanya Ada 1 Mentor:**
+   - *Jebakan:* Jika di database hanya ada 1 mentor (`admin_sesi`), menambahkan `<mergeCell ref="C1:C1"/>` membuat Microsoft Excel memunculkan dialog *"We found a problem with some content"* saat file dibuka.
+   - *Solusi:* Hanya tambahkan merge `'C1:'.$lastColLetter.'1'` jika `$mentorCount > 1`.
+3. **Salah Urutan Tag XML di `<worksheet>`:**
+   - *Jebakan:* Menaruh `<mergeCells>` sebelum `<sheetData>` melanggar schema OOXML dan ditolak Excel.
+   - *Solusi:* Urutan wajib: `<cols>` $\rightarrow$ `<sheetData>` $\rightarrow$ `<mergeCells>`.
+4. **Menggunakan `whereBetween('meeting_date', [$start, $end])`:**
+   - *Jebakan:* Di SQLite (saat PHPUnit test), kolom `date` tersimpan sebagai `'2026-12-01 00:00:00'` sehingga `whereBetween` dengan string `'2026-12-01'` bisa gagal mencocokkan batas tanggal akhir.
+   - *Solusi:* Selalu gunakan `whereDate('meeting_date', '>=', $startDate)->whereDate('meeting_date', '<=', $endDate)`.
+5. **Mendaftarkan Route Export Setelah `/admin/classrooms/{id}`:**
+   - *Jebakan:* Risiko konflik route wildcard `{id}`.
+   - *Solusi:* Letakkan `GET /admin/classrooms/attendances/export` tepat di bawah `today-schedules` (sebelum `/admin/classrooms/{id}`).
+6. **Mengandalkan `Carbon::translatedFormat('l')` Tanpa Mengatur Locale:**
+   - *Jebakan:* Di server Docker/Linux dengan locale default `en`, hari keluar sebagai `Monday`, `Tuesday` bukannya `Senin`, `Selasa`.
+   - *Solusi:* Gunakan array konstanta `DAY_NAMES` berdasarkan `$date->dayOfWeek`.
+7. **Lupa Escape Karakter XML (`&`, `<`, `>`) pada Nama Classroom/Mentor:**
+   - *Jebakan:* Nama classroom seperti `"Matematika & Fisika"` akan membuat XML `.xlsx` corrupt jika tidak di-escape.
+   - *Solusi:* `SimpleXlsxBuilder::styledWorksheetXml()` wajib memanggil `$this->escapeXml(...)` pada setiap sel teks.

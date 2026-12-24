@@ -29,6 +29,20 @@
                 @endif
             </form>
 
+            <button type="button"
+                    onclick="openExportAttendanceModal('xlsx')"
+                    class="btn-primary"
+                    style="flex-shrink: 0; background: #059669;">
+                <i class="fas fa-file-excel"></i> Export Excel
+            </button>
+
+            <button type="button"
+                    onclick="openExportAttendanceModal('csv')"
+                    class="btn-primary"
+                    style="flex-shrink: 0; background: #ffffff; color: #0f766e; border: 1px solid #0f766e;">
+                <i class="fas fa-file-csv"></i> Export CSV
+            </button>
+
             <a href="{{ route('admin.classrooms.today-schedules.index') }}" class="btn-primary" style="flex-shrink: 0; text-decoration: none; background: #0d9488;">
                 <i class="fas fa-calendar-day"></i> Lihat Jadwal
             </a>
@@ -155,6 +169,81 @@
     </div>
 </div>
 
+@php
+    $defaultExportStartDate = now('Asia/Jakarta')->startOfMonth()->toDateString();
+    $defaultExportEndDate = now('Asia/Jakarta')->endOfMonth()->toDateString();
+@endphp
+
+<!-- Modal Filter Export Rekap Presensi (Excel / CSV) -->
+<div class="modal-overlay" id="exportAttendanceModal">
+    <div class="modal-content glass animate-fade-in" style="max-width: 500px; width: 92%; text-align: left;">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 18px;">
+            <div>
+                <h3 id="exportModalTitle" style="font-family: 'Outfit', sans-serif; margin: 0;">Export Rekap Presensi</h3>
+                <p style="color: var(--text-secondary); font-size: 0.85rem; margin: 4px 0 0 0;">
+                    Pilih rentang tanggal pertemuan untuk diekspor (baris = tanggal, kolom = mentor).
+                </p>
+            </div>
+            <button type="button" class="btn-icon" onclick="closeExportAttendanceModal()" title="Tutup">
+                <i class="fas fa-times"></i>
+            </button>
+        </div>
+
+        <form id="exportAttendanceForm" onsubmit="submitExportAttendance(event)">
+            <input type="hidden" id="exportFormatInput" name="format" value="xlsx">
+
+            <div class="form-group">
+                <label for="exportStartDate">Tanggal Mulai <span style="color: #ef4444;">*</span></label>
+                <input type="date"
+                       id="exportStartDate"
+                       name="start_date"
+                       class="form-input"
+                       value="{{ $defaultExportStartDate }}"
+                       required>
+            </div>
+
+            <div class="form-group">
+                <label for="exportEndDate">Tanggal Akhir <span style="color: #ef4444;">*</span></label>
+                <input type="date"
+                       id="exportEndDate"
+                       name="end_date"
+                       class="form-input"
+                       value="{{ $defaultExportEndDate }}"
+                       required>
+                <small style="color: var(--text-secondary); display: block; margin-top: 4px;">
+                    Rentang maksimal 366 hari. Baris paling bawah berisi <strong>TOTAL PERTEMUAN</strong> per mentor.
+                </small>
+            </div>
+
+            <div id="exportColorLegend" style="padding: 12px 14px; border-radius: 10px; background: #f8fafc; border: 1px solid var(--glass-border); margin-bottom: 18px; font-size: 0.82rem; color: var(--text-secondary);">
+                <div style="font-weight: 600; color: var(--text-primary); margin-bottom: 6px;">Keterangan Warna Excel:</div>
+                <div style="display: flex; gap: 14px; flex-wrap: wrap; align-items: center;">
+                    <span style="display: inline-flex; align-items: center; gap: 6px;">
+                        <span style="width: 14px; height: 14px; border-radius: 4px; background: #bbf7d0; border: 1px solid #86efac; display: inline-block;"></span>
+                        Sudah Presensi
+                    </span>
+                    <span style="display: inline-flex; align-items: center; gap: 6px;">
+                        <span style="width: 14px; height: 14px; border-radius: 4px; background: #fef08a; border: 1px solid #fde047; display: inline-block;"></span>
+                        Ada Jadwal (Belum Presensi)
+                    </span>
+                </div>
+            </div>
+
+            <div style="display: flex; justify-content: flex-end; gap: 10px;">
+                <button type="button"
+                        class="btn-primary"
+                        style="background: #ffffff; color: var(--text-primary); border: 1px solid var(--glass-border);"
+                        onclick="closeExportAttendanceModal()">
+                    Batal
+                </button>
+                <button type="submit" id="confirmExportBtn" class="btn-primary" style="background: #059669;">
+                    <i class="fas fa-download"></i> Download Excel
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+
 <style>
     .classroom-pagination .pagination {
         display: flex !important;
@@ -254,5 +343,78 @@
             });
         });
     }
+
+    const exportRecapBaseUrl = "{{ route('admin.classrooms.attendances.export') }}";
+
+    function openExportAttendanceModal(format) {
+        const safeFormat = format === 'csv' ? 'csv' : 'xlsx';
+        const isExcel = safeFormat === 'xlsx';
+
+        document.getElementById('exportFormatInput').value = safeFormat;
+        document.getElementById('exportModalTitle').innerText = isExcel
+            ? 'Export Rekap Presensi (Excel)'
+            : 'Export Rekap Presensi (CSV)';
+
+        const legendEl = document.getElementById('exportColorLegend');
+        if (legendEl) {
+            legendEl.style.display = isExcel ? 'block' : 'none';
+        }
+
+        const confirmBtn = document.getElementById('confirmExportBtn');
+        if (confirmBtn) {
+            confirmBtn.style.background = isExcel ? '#059669' : '#0f766e';
+            confirmBtn.innerHTML = isExcel
+                ? '<i class="fas fa-file-excel"></i> Download Excel'
+                : '<i class="fas fa-file-csv"></i> Download CSV';
+        }
+
+        document.getElementById('exportAttendanceModal').classList.add('active');
+    }
+
+    function closeExportAttendanceModal() {
+        document.getElementById('exportAttendanceModal').classList.remove('active');
+    }
+
+    function submitExportAttendance(event) {
+        event.preventDefault();
+
+        const format = document.getElementById('exportFormatInput').value || 'xlsx';
+        const startDate = document.getElementById('exportStartDate').value;
+        const endDate = document.getElementById('exportEndDate').value;
+
+        if (!startDate || !endDate) {
+            showToast('Tanggal mulai dan tanggal akhir wajib diisi.', 'error');
+            return;
+        }
+
+        if (endDate < startDate) {
+            showToast('Tanggal akhir harus sama atau setelah tanggal mulai.', 'error');
+            return;
+        }
+
+        const startMs = new Date(`${startDate}T00:00:00`).getTime();
+        const endMs = new Date(`${endDate}T00:00:00`).getTime();
+        const diffDays = Math.round((endMs - startMs) / (1000 * 60 * 60 * 24));
+        if (diffDays > 366) {
+            showToast('Rentang tanggal export maksimal 366 hari.', 'error');
+            return;
+        }
+
+        const params = new URLSearchParams({
+            format: format,
+            start_date: startDate,
+            end_date: endDate
+        });
+
+        closeExportAttendanceModal();
+        window.location.href = `${exportRecapBaseUrl}?${params.toString()}`;
+    }
+
+    // Tutup modal jika klik area overlay di luar kotak modal
+    document.getElementById('exportAttendanceModal').addEventListener('click', function(e) {
+        if (e.target === this) {
+            closeExportAttendanceModal();
+        }
+    });
 </script>
 @endpush

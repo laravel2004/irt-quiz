@@ -7,7 +7,9 @@ use App\Models\Classroom;
 use App\Models\ClassroomAttendance;
 use App\Models\ClassroomSchedule;
 use App\Services\ClassroomAttendanceGeneratorService;
+use App\Services\ClassroomAttendanceRecapExportService;
 use App\Traits\ResponseTrait;
+use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -75,6 +77,50 @@ class ClassroomScheduleController extends Controller
             'submittedCount',
             'pendingCount'
         ));
+    }
+
+    /**
+     * Export rekap presensi semua classroom & mentor (format matriks Excel/CSV) sesuai rentang tanggal.
+     */
+    public function exportRecap(Request $request, ClassroomAttendanceRecapExportService $exportService)
+    {
+        $validator = Validator::make($request->all(), [
+            'format' => ['nullable', 'in:csv,xlsx'],
+            'start_date' => ['required', 'date_format:Y-m-d'],
+            'end_date' => ['required', 'date_format:Y-m-d', 'after_or_equal:start_date'],
+        ], [
+            'format.in' => 'Format export harus csv atau xlsx.',
+            'start_date.required' => 'Tanggal mulai wajib diisi.',
+            'start_date.date_format' => 'Format tanggal mulai harus YYYY-MM-DD.',
+            'end_date.required' => 'Tanggal akhir wajib diisi.',
+            'end_date.date_format' => 'Format tanggal akhir harus YYYY-MM-DD.',
+            'end_date.after_or_equal' => 'Tanggal akhir harus sama atau setelah tanggal mulai.',
+        ]);
+
+        $validator->after(function (\Illuminate\Validation\Validator $v) use ($request) {
+            if ($v->errors()->has('start_date') || $v->errors()->has('end_date')) {
+                return;
+            }
+
+            $start = Carbon::createFromFormat('Y-m-d', (string) $request->input('start_date'))->startOfDay();
+            $end = Carbon::createFromFormat('Y-m-d', (string) $request->input('end_date'))->startOfDay();
+
+            if ($start->diffInDays($end) > 366) {
+                $v->errors()->add('end_date', 'Rentang tanggal export maksimal 366 hari.');
+            }
+        });
+
+        $validated = $validator->validate();
+
+        $format = $validated['format'] ?? 'xlsx';
+        $startDate = $validated['start_date'];
+        $endDate = $validated['end_date'];
+
+        if ($format === 'csv') {
+            return $exportService->exportCsv($startDate, $endDate);
+        }
+
+        return $exportService->exportXlsx($startDate, $endDate);
     }
 
     /**
