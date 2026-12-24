@@ -16,10 +16,13 @@
     }
     #participantModal .form-input,
     #newUserModal .form-input,
+    #bulkDeleteModal .form-input,
     #participantModal select.form-input,
     #newUserModal select.form-input,
+    #bulkDeleteModal select.form-input,
     #participantModal input,
-    #newUserModal input {
+    #newUserModal input,
+    #bulkDeleteModal input {
         background: #ffffff !important;
         color: #0f172a !important;
         border: 1px solid var(--glass-border) !important;
@@ -176,6 +179,9 @@
             </div>
 
             @if(auth()->user()->role !== 'admin')
+            <button type="button" class="btn-primary" onclick="openBulkDeleteModal()" style="height: 38px; font-size: 0.85rem; background: rgba(239, 68, 68, 0.1); border: 1px solid #ef4444; color: #dc2626;">
+                <i class="fas fa-trash-alt"></i> Hapus Massal
+            </button>
             <button class="btn-primary" onclick="openNewUserModal()" style="height: 38px; font-size: 0.85rem; background: transparent; border: 1px solid var(--accent); color: var(--accent);">
                 <i class="fas fa-plus"></i> Buat Peserta Baru
             </button>
@@ -380,6 +386,72 @@
             <div style="display: flex; gap: 12px; justify-content: flex-end; margin-top: 24px;">
                 <button type="button" class="btn-primary" style="background: #ffffff; border: 1px solid var(--glass-border); color: var(--text-primary);" onclick="closeNewUserModal()">Batal</button>
                 <button type="submit" class="btn-primary" id="submitNewUserBtn">Buat & Tambahkan</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- Bulk Delete Participants Modal -->
+<div class="modal-overlay" id="bulkDeleteModal">
+    <div class="modal-content glass animate-fade-in" style="max-width: 760px; width: 92%;">
+        <div class="modal-header">
+            <div>
+                <h3 style="margin: 0; color: #dc2626;"><i class="fas fa-trash-alt" style="margin-right: 8px;"></i>Hapus Peserta Massal</h3>
+                <p style="font-size: 0.82rem; color: var(--text-secondary); margin: 4px 0 0 0;">
+                    Pilih peserta yang ingin dihapus dari sesi <strong>{{ $session->name }}</strong>. Akun user tidak akan terhapus.
+                </p>
+            </div>
+            <button type="button" class="close-modal" onclick="closeBulkDeleteModal()">&times;</button>
+        </div>
+
+        <div style="margin-bottom: 16px;">
+            <div style="position: relative; margin-bottom: 14px;">
+                <i class="fas fa-search" style="position: absolute; left: 16px; top: 50%; transform: translateY(-50%); color: var(--text-secondary);"></i>
+                <input type="text"
+                       id="bulkDeleteSearchInput"
+                       class="form-input"
+                       placeholder="Cari nama, kode akses, email, atau WhatsApp peserta..."
+                       style="padding-left: 44px; margin-bottom: 0;">
+            </div>
+            <div style="display: flex; justify-content: space-between; align-items: center; padding: 0 8px; flex-wrap: wrap; gap: 10px;">
+                <label style="display: flex; align-items: center; gap: 8px; font-size: 0.9rem; cursor: pointer; margin-bottom: 0;">
+                    <input type="checkbox" id="selectAllBulkDelete" onchange="toggleSelectAllBulkDelete(this)">
+                    <span>Pilih Semua yang Tampil</span>
+                </label>
+                <div style="display: flex; align-items: center; gap: 12px;">
+                    <button type="button" onclick="clearBulkDeleteSelection()" style="background: none; border: none; color: var(--text-secondary); font-size: 0.82rem; cursor: pointer; text-decoration: underline;">
+                        Reset Pilihan
+                    </button>
+                    <div id="bulkDeleteSelectedCount" style="font-size: 0.85rem; color: #dc2626; font-weight: 600;">0 peserta dipilih</div>
+                </div>
+            </div>
+        </div>
+
+        <form id="bulkDeleteForm" onsubmit="submitBulkDeleteParticipants(event)">
+            <div style="max-height: 380px; overflow-y: auto; border: 1px solid var(--glass-border); border-radius: 12px; margin-bottom: 20px;">
+                <div class="table-responsive">
+                    <table class="data-table" style="margin-bottom: 0;">
+                        <thead>
+                            <tr>
+                                <th style="width: 50px; text-align: center;">PILIH</th>
+                                <th style="width: 120px;">KODE AKSES</th>
+                                <th>NAMA PESERTA</th>
+                                <th style="width: 140px;">WHATSAPP</th>
+                                <th style="width: 100px;">PRIVILEGE</th>
+                            </tr>
+                        </thead>
+                        <tbody id="bulkDeleteListBody">
+                            <!-- Rendered dynamically by JS from allParticipants -->
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <div style="display: flex; gap: 12px; justify-content: flex-end;">
+                <button type="button" class="btn-primary" style="background: #ffffff; border: 1px solid var(--glass-border); color: var(--text-primary);" onclick="closeBulkDeleteModal()">Batal</button>
+                <button type="submit" class="btn-primary" id="submitBulkDeleteBtn" style="background: #dc2626;" disabled>
+                    <i class="fas fa-trash-alt"></i> Hapus Terpilih
+                </button>
             </div>
         </form>
     </div>
@@ -1049,6 +1121,221 @@
         .catch(err => {
             console.error(err);
             showToast('Terjadi kesalahan sistem', 'error');
+        });
+    }
+
+    // ======================== BULK DELETE PARTICIPANTS MODAL ========================
+    const bulkDeleteModal = document.getElementById('bulkDeleteModal');
+    const bulkDeleteSearchInput = document.getElementById('bulkDeleteSearchInput');
+    const selectedBulkDeleteIds = new Set();
+
+    function escapeHtmlSafe(value) {
+        return String(value ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#039;');
+    }
+
+    function getFilteredBulkDeleteParticipants() {
+        const term = (bulkDeleteSearchInput?.value || '').trim().toLowerCase();
+        if (!term) return allParticipants;
+
+        return allParticipants.filter(p => {
+            const haystack = [
+                p.name || '',
+                p.access_code || '',
+                p.whatsapp || '',
+                p.user?.email || ''
+            ].join(' ').toLowerCase();
+            return haystack.includes(term);
+        });
+    }
+
+    function renderBulkDeleteList() {
+        const tbody = document.getElementById('bulkDeleteListBody');
+        const selectAllCheckbox = document.getElementById('selectAllBulkDelete');
+        if (!tbody) return;
+
+        const visibleItems = getFilteredBulkDeleteParticipants();
+
+        if (!visibleItems.length) {
+            tbody.innerHTML = `
+                <tr>
+                    <td colspan="5" style="text-align: center; padding: 36px; color: var(--text-secondary);">
+                        ${allParticipants.length === 0 ? 'Belum ada peserta terdaftar pada sesi ini.' : 'Tidak ada peserta yang cocok dengan pencarian.'}
+                    </td>
+                </tr>
+            `;
+            if (selectAllCheckbox) selectAllCheckbox.checked = false;
+            updateBulkDeleteSelectedCount();
+            return;
+        }
+
+        tbody.innerHTML = visibleItems.map(p => {
+            const id = Number(p.id);
+            const checked = selectedBulkDeleteIds.has(id);
+            const roleName = p.user?.role || 'basic';
+            const privilege = (p.privilege || 'general');
+            const privBg = privilege === 'premium' ? 'rgba(234, 179, 8, 0.12)' : 'rgba(59, 130, 246, 0.1)';
+            const privColor = privilege === 'premium' ? '#ca8a04' : '#2563eb';
+            const emailHtml = p.user?.email
+                ? `<div style="font-size: 0.74rem; color: var(--text-secondary);">${escapeHtmlSafe(p.user.email)}</div>`
+                : '';
+
+            return `
+                <tr style="background: ${checked ? 'rgba(239, 68, 68, 0.05)' : '#ffffff'}; cursor: pointer;" onclick="if (event.target.type !== 'checkbox') toggleBulkDeleteParticipant(${id}, !selectedBulkDeleteIds.has(${id}))">
+                    <td style="text-align: center;">
+                        <input type="checkbox"
+                               value="${id}"
+                               ${checked ? 'checked' : ''}
+                               onchange="toggleBulkDeleteParticipant(${id}, this.checked)"
+                               style="width: 16px; height: 16px; cursor: pointer;">
+                    </td>
+                    <td>
+                        <code style="background: rgba(16, 185, 129, 0.1); color: #10b981; padding: 3px 7px; border-radius: 4px; font-weight: 700; font-size: 0.8rem;">
+                            ${escapeHtmlSafe(p.access_code)}
+                        </code>
+                    </td>
+                    <td>
+                        <div style="font-weight: 600; color: var(--text-primary);">${escapeHtmlSafe(p.name)}</div>
+                        ${emailHtml}
+                        <span class="badge" style="font-size: 0.65rem; background: #f1f5f9; color: #475569; margin-top: 3px;">
+                            ${escapeHtmlSafe(roleName.charAt(0).toUpperCase() + roleName.slice(1).replace('_', ' '))}
+                        </span>
+                    </td>
+                    <td style="font-size: 0.84rem;">${escapeHtmlSafe(p.whatsapp || '-')}</td>
+                    <td>
+                        <span class="badge" style="font-size: 0.72rem; background: ${privBg}; color: ${privColor}; font-weight: 600;">
+                            ${escapeHtmlSafe(privilege.charAt(0).toUpperCase() + privilege.slice(1))}
+                        </span>
+                    </td>
+                </tr>
+            `;
+        }).join('');
+
+        if (selectAllCheckbox) {
+            selectAllCheckbox.checked = visibleItems.length > 0 && visibleItems.every(p => selectedBulkDeleteIds.has(Number(p.id)));
+        }
+
+        updateBulkDeleteSelectedCount();
+    }
+
+    function toggleBulkDeleteParticipant(id, isChecked) {
+        const numId = Number(id);
+        if (isChecked) {
+            selectedBulkDeleteIds.add(numId);
+        } else {
+            selectedBulkDeleteIds.delete(numId);
+        }
+        renderBulkDeleteList();
+    }
+
+    function toggleSelectAllBulkDelete(masterCheckbox) {
+        const visibleItems = getFilteredBulkDeleteParticipants();
+        visibleItems.forEach(p => {
+            const id = Number(p.id);
+            if (masterCheckbox.checked) {
+                selectedBulkDeleteIds.add(id);
+            } else {
+                selectedBulkDeleteIds.delete(id);
+            }
+        });
+        renderBulkDeleteList();
+    }
+
+    function clearBulkDeleteSelection() {
+        selectedBulkDeleteIds.clear();
+        renderBulkDeleteList();
+    }
+
+    function updateBulkDeleteSelectedCount() {
+        const count = selectedBulkDeleteIds.size;
+        const countEl = document.getElementById('bulkDeleteSelectedCount');
+        const submitBtn = document.getElementById('submitBulkDeleteBtn');
+
+        if (countEl) {
+            countEl.innerText = `${count} peserta dipilih`;
+        }
+        if (submitBtn) {
+            submitBtn.disabled = count === 0;
+            submitBtn.innerHTML = count > 0
+                ? `<i class="fas fa-trash-alt"></i> Hapus Terpilih (${count})`
+                : `<i class="fas fa-trash-alt"></i> Hapus Terpilih`;
+        }
+    }
+
+    function openBulkDeleteModal() {
+        if (!bulkDeleteModal) return;
+        selectedBulkDeleteIds.clear();
+        if (bulkDeleteSearchInput) bulkDeleteSearchInput.value = '';
+        renderBulkDeleteList();
+        bulkDeleteModal.classList.add('active');
+    }
+
+    function closeBulkDeleteModal() {
+        if (!bulkDeleteModal) return;
+        bulkDeleteModal.classList.remove('active');
+    }
+
+    if (bulkDeleteSearchInput) {
+        bulkDeleteSearchInput.addEventListener('input', renderBulkDeleteList);
+    }
+
+    if (bulkDeleteModal) {
+        bulkDeleteModal.addEventListener('click', function(e) {
+            if (e.target === this) {
+                closeBulkDeleteModal();
+            }
+        });
+    }
+
+    function submitBulkDeleteParticipants(e) {
+        e.preventDefault();
+        const ids = Array.from(selectedBulkDeleteIds);
+        if (ids.length === 0) {
+            showToast('Pilih minimal 1 peserta untuk dihapus.', 'error');
+            return;
+        }
+
+        const confirmMsg = `Yakin ingin menghapus ${ids.length} peserta terpilih dari sesi ujian ini? Data pengerjaan dan hasil ujian peserta tersebut pada sesi ini juga akan terhapus.`;
+
+        customConfirm(confirmMsg, function() {
+            const btn = document.getElementById('submitBulkDeleteBtn');
+            if (btn) {
+                btn.disabled = true;
+                btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Menghapus...';
+            }
+
+            fetch("{{ route('admin.session-participants.bulk-destroy') }}", {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-CSRF-TOKEN': '{{ csrf_token() }}',
+                    'Accept': 'application/json'
+                },
+                body: JSON.stringify({
+                    exam_session_id: {{ (int) $session->id }},
+                    participant_ids: ids
+                })
+            })
+            .then(response => response.json())
+            .then(data => {
+                if (data.status === 'success') {
+                    closeBulkDeleteModal();
+                    showToast(data.message || `${ids.length} peserta berhasil dihapus dari sesi`);
+                    setTimeout(() => location.reload(), 600);
+                } else {
+                    updateBulkDeleteSelectedCount();
+                    showToast(data.message || 'Gagal menghapus peserta terpilih', 'error');
+                }
+            })
+            .catch(err => {
+                console.error(err);
+                updateBulkDeleteSelectedCount();
+                showToast('Terjadi kesalahan sistem saat menghapus peserta', 'error');
+            });
         });
     }
 </script>

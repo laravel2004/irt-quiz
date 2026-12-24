@@ -1,95 +1,92 @@
-# Rencana Implementasi: Export Rekap Presensi Classroom (Format Matriks Excel & CSV) di `/admin/classrooms`
+# Rencana Implementasi: Fitur Bulk Delete Peserta pada Halaman Detail Sesi Ujian (`/admin/sessions/{id}`)
 
-Dokumen ini disusun sebagai panduan spesifikasi teknis dan implementasi langkah-demi-langkah bagi **Junior Programmer** atau **Model AI (Cost-effective / Budget AI)** untuk menambahkan fitur **Export Rekap Presensi Mentor (Excel `.xlsx` dan CSV `.csv`)** pada halaman Daftar Classroom (`GET /admin/classrooms`, contoh: `http://localhost:8000/admin/classrooms`).
+Dokumen ini disusun sebagai panduan spesifikasi teknis dan implementasi langkah-demi-langkah bagi **Junior Programmer** atau **Model AI (Cost-effective / Budget AI)** untuk menambahkan fitur **Bulk Delete (Hapus Massal) Peserta** pada halaman Detail Sesi Ujian (`GET /admin/sessions/{id}`, contoh: `http://localhost:8000/admin/sessions/1`).
 
-Format file export mengikuti layout matriks referensi di `example.xlsx`:
-- **Ke bawah (baris):** Seluruh tanggal dalam rentang filter (`start_date` s/d `end_date`), lengkap dengan nama hari (`Senin`, `Selasa`, dst.) dan tanggal (`YYYY-MM-DD`).
-- **Ke samping (kolom):** Nama seluruh mentor (`role = 'admin_sesi'`).
-- **Isi sel:** Nama classroom yang dijadwalkan/presensi untuk mentor pada tanggal tersebut. Jika dalam 1 hari seorang mentor memiliki lebih dari 1 classroom, pisahkan dengan tanda koma dan spasi (`, `), contoh: `Kelas Matematika, Kelas Fisika`.
-- **Pewarnaan sel di Excel (`.xlsx`):**
-  - **Hijau (`#BBF7D0`, teks `#166534`)**: Seluruh transaksi presensi pada hari & mentor tersebut **sudah presensi** (`submitted_at !== null`).
-  - **Kuning (`#FEF08A`, teks `#854D0E`)**: Ada jadwal presensi (`classroom_attendances`), tetapi **belum presensi** (`submitted_at === null`), termasuk jika ada 2 kelas di hari yang sama dan salah satunya masih belum presensi.
-  - **Putih / Polos**: Tidak ada jadwal/transaksi presensi pada tanggal tersebut.
-- **Baris paling bawah sendiri:** `TOTAL PERTEMUAN` berisi jumlah total pertemuan yang **sudah presensi (`submitted_at !== null`)** per mentor dalam rentang tanggal filter.
+Saat tombol **Hapus Massal** diklik pada section **Daftar Peserta**, sistem menampilkan **Modal Pilih Peserta yang Akan Dihapus** dilengkapi fitur pencarian, *Pilih Semua yang Tampil*, *Reset Pilihan*, penghitung jumlah peserta terpilih, konfirmasi keamanan, dan penghapusan massal secara atomic di backend.
 
 > **Catatan Penting (WAJIB DIBACA SEBELUM MULAI):**
-> 1. **Tidak diperlukan migration database baru & TIDAK PERLU install package Composer baru.**
->    - Project sudah memiliki `App\Services\SimpleXlsxBuilder` (pure PHP + `zlib`, tanpa `ext-zip`, aman di Laravel 13 & container `memory_limit = 128M`).
->    - **WAJIB** menjaga method lama `SimpleXlsxBuilder::build()` tetap **100% backward compatible** (style index `0` dan `1` tidak boleh berubah!) agar export presensi per mentor (`MentorAttendanceExportService` & `AdminMentorAttendanceExportTest`) tetap berjalan normal.
-> 2. **Sumber Data:** Seluruh data jadwal/presensi berasal dari tabel `classroom_attendances` (bukan generate jadwal fiktif dari `classroom_schedules`), karena transaksi yang dihapus, dipindah tanggal, atau diganti mentornya sudah tercermin akurat di `classroom_attendances` — persis seperti struktur `example.xlsx`.
-> 3. **Kompatibilitas MySQL & SQLite (Test):** Filter tanggal **WAJIB** menggunakan `whereDate('meeting_date', '>=', $startDate)` dan `whereDate('meeting_date', '<=', $endDate)` — **JANGAN** gunakan `whereBetween('meeting_date', ...)` karena SQLite menyimpan kolom `date` dengan akhiran `00:00:00`.
-> 4. **Urutan Route di `routes/web.php`:** Route `GET /admin/classrooms/attendances/export` **WAJIB** didaftarkan **SEBELUM** route wildcard `GET /admin/classrooms/{id}` agar tidak pernah tertangkap sebagai parameter `{id}`.
-> 5. **Aturan Merge Cell Valid di OOXML (`.xlsx`):**
->    - Di Excel, tag `<mergeCells>` **WAJIB** diletakkan tepat setelah `</sheetData>` di dalam `<worksheet>`.
->    - **DILARANG** membuat merge 1 sel tunggal seperti `C1:C1` (Excel akan menampilkan peringatan *"We found a problem with some content"*!). Hanya merge header `Nama Mentor` (`C1:{lastCol}1`) jika jumlah mentor **`>= 2`**.
-> 6. **Batas Rentang Tanggal:** Validasi `end_date >= start_date` dan maksimal **366 hari** agar export tetap ringan dan aman dari batas memori server.
-> 7. **Nama Hari Statis Bahasa Indonesia:** Gunakan konstanta array `DAY_NAMES` berdasarkan `$date->dayOfWeek` (`0 => Minggu .. 6 => Sabtu`), jangan bergantung pada locale sistem operasi agar selalu tampil dalam Bahasa Indonesia (`Senin`, `Selasa`, dst.) di Mac, Windows, maupun Docker Linux.
+> 1. **Tidak diperlukan migration database baru & tidak perlu install package baru.**
+>    - Seluruh tabel anak (`user_answers`, `exam_results`, `participant_questions`, `participant_category_statuses`) sudah memiliki Foreign Key `ON DELETE CASCADE` ke `exam_session_participants`.
+> 2. **HANYA Hapus dari Sesi (`exam_session_participants`) — JANGAN Hapus Akun `users`!**
+>    - Fitur ini menghapus keikutsertaan peserta dari sesi ujian (`ExamSessionParticipant`), **BUKAN** menghapus akun user dari tabel `users`.
+> 3. **Proteksi Keamanan Lintas Sesi (Anti-IDOR):**
+>    - Request WAJIB menyertakan `exam_session_id` dan `participant_ids[]`.
+>    - Validasi `participant_ids.*` WAJIB memastikan setiap ID benar-benar milik `exam_session_id` tersebut (`Rule::exists('exam_session_participants', 'id')->where('exam_session_id', $sessionId)`).
+>    - Query delete WAJIB tetap memfilter `->where('exam_session_id', $sessionId)->whereIn('id', $participantIds)` di dalam `DB::transaction`.
+> 4. **Aturan Hak Akses (Konsisten dengan `destroy()` Eksisting):**
+>    - Route berada di dalam `AdminMiddleware` (menolak guest `302` dan role `basic` `403`).
+>    - Role `admin` (read-only) **DITOLAK (`403 Forbidden`)** di controller, serta tombol & modal Bulk Delete **TIDAK ditampilkan** pada Blade ketika `auth()->user()->role === 'admin'`.
+>    - Role `superadmin` dan `admin_sesi` diizinkan (sama seperti `store()`, `storeNewUser()`, dan `destroy()` di `ExamSessionParticipantController`).
+> 5. **Gunakan `POST /admin/session-participants/bulk-delete` (Bukan `DELETE` dengan Body):**
+>    - Beberapa reverse proxy / Nginx / CDN dapat menghapus request body pada method HTTP `DELETE`. Menggunakan `POST /admin/session-participants/bulk-delete` aman di semua lingkungan sekaligus menghindari bentrok route dengan `DELETE /admin/session-participants/{id}`.
+> 6. **WAJIB Bersihkan Cache & Reload Halaman Setelah Hapus:**
+>    - Di backend, panggil `Cache::forget("admin_session_detail_{$sessionId}")` setelah penghapusan berhasil (sama seperti `destroy()` eksisting).
+>    - Di frontend, setelah berhasil hapus, reload halaman (`setTimeout(() => location.reload(), 600)`) agar **Daftar Peserta**, **Modal Tambah Peserta** (peserta yang dihapus bisa dipilih lagi), dan **Tabel Hasil Penilaian IRT** (yang ikut terhapus cascade) semuanya 100% sinkron.
+> 7. **Guard Null Element JS untuk Role `admin` (Read-Only):**
+>    - Karena modal `#bulkDeleteModal` hanya di-render untuk `auth()->user()->role !== 'admin'`, seluruh event listener JS terkait modal tersebut WAJIB mengecek `if (el)` terlebih dahulu agar tidak menimbulkan error JavaScript di console saat role `admin` membuka halaman detail sesi.
 
 ---
 
 ## 1. Ringkasan & Spesifikasi Fitur
 
-### 1.1. Alur Pengguna (Superadmin)
-1. Superadmin membuka halaman Daftar Classroom: `http://localhost:8000/admin/classrooms`.
-2. Di sebelah tombol **Lihat Jadwal** dan **Tambah Classroom**, tersedia 2 tombol export baru:
-   - **Export Excel** (warna hijau `#059669`, ikon `fa-file-excel`).
-   - **Export CSV** (warna putih border teal `#0f766e`, ikon `fa-file-csv`).
-3. Ketika salah satu tombol diklik, muncul **Modal Filter Tanggal Export** (`#exportAttendanceModal`):
-   - Format export otomatis ter-set sesuai tombol yang diklik (`xlsx` atau `csv`) dan ditampilkan di judul/tombol submit modal.
-   - Input **Tanggal Mulai (`start_date`)** — default otomatis tanggal 1 bulan berjalan (WIB, misal `2026-12-01`).
-   - Input **Tanggal Akhir (`end_date`)** — default otomatis tanggal terakhir bulan berjalan (WIB, misal `2026-12-31`).
-   - Informasi singkat legenda warna (Hijau = Sudah Presensi, Kuning = Ada Jadwal Belum Presensi).
-4. Superadmin memilih rentang tanggal lalu klik **Download Excel** atau **Download CSV**:
-   - Request dikirim ke `GET /admin/classrooms/attendances/export?format=xlsx&start_date=2026-12-01&end_date=2026-12-31` (atau `format=csv`).
-   - Browser langsung mengunduh file `.xlsx` atau `.csv` dan modal otomatis ditutup.
+### 1.1. Alur Pengguna (`superadmin` / `admin_sesi`)
+1. Pengguna membuka halaman Detail Sesi Ujian: `GET /admin/sessions/{id}` (contoh: `http://localhost:8000/admin/sessions/1`).
+2. Pada header card **Daftar Peserta** (di samping tombol **Buat Peserta Baru** dan **Tambah Peserta**), terdapat tombol baru:
+   - **Hapus Massal** (ikon `fa-trash-alt`, style merah lembut `background: rgba(239, 68, 68, 0.1); border: 1px solid #ef4444; color: #dc2626;`).
+3. Ketika tombol **Hapus Massal** diklik:
+   - Jika belum ada peserta terdaftar (`allParticipants.length === 0`), tampilkan toast peringatan *"Belum ada peserta yang terdaftar pada sesi ini."* (tidak perlu membuka modal kosong) **atau** buka modal dengan pesan kosong (kita izinkan buka modal dengan state kosong agar konsisten dengan modal lain, dan tombol submit tetap `disabled`).
+   - Modal **`#bulkDeleteModal`** ("Hapus Peserta Massal dari Sesi") terbuka dan merender daftar peserta dari `allParticipants` (selalu sinkron dengan peserta terbaru, termasuk yang baru dibuat lewat modal *Buat Peserta Baru*).
+4. Di dalam modal **Hapus Peserta Massal**:
+   - Tersedia kolom pencarian (`#bulkDeleteSearchInput`) untuk menyaring peserta berdasarkan **Nama**, **Kode Akses**, **Email**, atau **WhatsApp**.
+   - Tersedia checkbox **Pilih Semua yang Tampil** (`#selectAllBulkDelete`) yang mencentang / menghapus centang seluruh baris yang sedang tampil sesuai filter pencarian.
+   - Pilihan disimpan menggunakan JavaScript `Set` (`selectedBulkDeleteIds`), sehingga saat pengguna mencari `"Budi"` lalu mencentang Budi, kemudian mengganti kata kunci ke `"Andi"` dan mencentang Andi, **keduanya tetap terpilih**.
+   - Tersedia tombol **Reset Pilihan** dan indikator jumlah **`X peserta dipilih`** (`#bulkDeleteSelectedCount`).
+   - Tombol **Hapus Terpilih** (`#submitBulkDeleteBtn`, warna merah `#dc2626`) berstatus `disabled` jika belum ada peserta yang dipilih (`0`).
+5. Ketika tombol **Hapus Terpilih** diklik:
+   - Muncul dialog konfirmasi `customConfirm(...)`:
+     *"Yakin ingin menghapus {N} peserta terpilih dari sesi ujian ini? Data pengerjaan dan hasil ujian peserta tersebut pada sesi ini juga akan terhapus."*
+   - Jika dikonfirmasi, frontend mengirim `POST /admin/session-participants/bulk-delete` dengan JSON payload:
+     ```json
+     {
+       "exam_session_id": 1,
+       "participant_ids": [10, 12, 15]
+     }
+     ```
+   - Backend memvalidasi, menghapus seluruh baris terpilih di dalam `DB::transaction`, menghapus cache `admin_session_detail_{sessionId}`, dan mengembalikan JSON sukses:
+     ```json
+     {
+       "status": "success",
+       "message": "3 peserta berhasil dihapus dari sesi",
+       "data": {
+         "deleted_count": 3
+       }
+     }
+     ```
+   - Frontend menutup modal, menampilkan toast sukses, lalu me-reload halaman setelah 600ms.
 
-### 1.2. Struktur Tabel File Export (Mengacu pada `example.xlsx`)
+### 1.2. Spesifikasi Endpoint & Validasi
 
-#### A. Struktur Excel (`.xlsx`):
-```text
-+----------+------------+---------------------------------------------------------------+
-|          |            |                         Nama Mentor                           |  <- Row 1 (Merge A1:A2, B1:B2, C1:E1)
-|   Hari   |  Tanggal   +---------------------+---------------------+-------------------+
-|          |            |     Mentor Andi     |     Mentor Budi     |    Mentor Citra   |  <- Row 2 (Header Center Bold)
-+----------+------------+---------------------+---------------------+-------------------+
-| Selasa   | 2026-12-01 | [HIJAU] Kelas A     |                     | [KUNING] Kelas C  |  <- Row 3
-| Rabu     | 2026-12-02 | [HIJAU] Kelas A, B  | [KUNING] Kelas D    |                   |  <- Row 4 (lebih dari 1 kelas -> dipisah ", ")
-| Kamis    | 2026-12-03 |                     | [HIJAU] Kelas D     |                   |  <- Row 5
-+----------+------------+---------------------+---------------------+-------------------+
-|    TOTAL PERTEMUAN    |          3          |          1          |         0         |  <- Row Terakhir (Merge A{last}:B{last})
-+-----------------------+---------------------+---------------------+-------------------+
-```
+| Item | Spesifikasi |
+| :--- | :--- |
+| **Method & URL** | `POST /admin/session-participants/bulk-delete` |
+| **Route Name** | `admin.session-participants.bulk-destroy` |
+| **Middleware** | `App\Http\Middleware\AdminMiddleware` |
+| **Controller Action** | `App\Http\Controllers\Admin\ExamSessionParticipantController::bulkDestroy` |
+| **Role Diizinkan** | `superadmin`, `admin_sesi` (Role `admin` ditolak `403`, `basic` ditolak `403`, guest redirect `302`) |
+| **Request Payload** | `exam_session_id` (integer, required), `participant_ids` (array of integer, required, min 1) |
 
-#### B. Struktur CSV (`.csv`):
-Karena CSV tidak mendukung *merged cells* dan warna latar belakang:
-- **Baris 1 (Header):** `Hari,Tanggal,Mentor Andi,Mentor Budi,Mentor Citra`
-- **Baris 2..N (Data per tanggal):** `Rabu,2026-12-02,"Kelas A, Kelas B",Kelas D,`
-- **Baris Terakhir:** `TOTAL PERTEMUAN,,3,1,0`
-- Diawali **UTF-8 BOM** (`"\xEF\xBB\xBF"`) dan proteksi **CSV Formula Injection**.
-
-### 1.3. Aturan Isi Sel, Pewarnaan, dan Perhitungan `TOTAL PERTEMUAN`
-
-| Kondisi Transaksi `(tanggal, mentor)` di `classroom_attendances` | Isi Teks Sel | Warna Background Excel (`.xlsx`) | Kontribusi ke `TOTAL PERTEMUAN` |
-| :--- | :--- | :--- | :--- |
-| Tidak ada transaksi | `""` (kosong) | Putih / Default (`STYLE_DEFAULT = 0`) | `+0` |
-| 1 transaksi, sudah presensi (`submitted_at !== null`) | `"Kelas Matematika"` | **Hijau** (`#BBF7D0`, teks `#166534`, `STYLE_SUBMITTED_GREEN = 4`) | `+1` |
-| 2 transaksi, keduanya sudah presensi | `"Kelas Matematika, Kelas Fisika"` | **Hijau** (`STYLE_SUBMITTED_GREEN = 4`) | `+2` |
-| 1 transaksi, belum presensi (`submitted_at === null`) | `"Kelas Kimia"` | **Kuning** (`#FEF08A`, teks `#854D0E`, `STYLE_PENDING_YELLOW = 5`) | `+0` |
-| 2 transaksi, 1 sudah presensi & 1 belum presensi (campuran) | `"Kelas Matematika, Kelas Kimia"` | **Kuning** (`STYLE_PENDING_YELLOW = 5`, menandakan masih ada jadwal belum presensi) | `+1` (hanya yang sudah presensi) |
-
-### 1.4. Spesifikasi Nama File & Validasi Request
-- **Format Nama File:**
-  - `Rekap_Presensi_Classroom_{start_date}_sd_{end_date}_{YYYYMMDD_HHMMSS}.{ext}`
-  - Contoh: `Rekap_Presensi_Classroom_2026-12-01_sd_2026-12-31_20261224_153000.xlsx`
-  - Timestamp menggunakan timezone `Asia/Jakarta`.
-- **Hak Akses:** Hanya **Superadmin** (`AdminMiddleware` + `SuperAdminMiddleware`):
-  - Guest $\rightarrow$ redirect login (`302`).
-  - Role `basic`, `admin_sesi`, `admin` $\rightarrow$ **`403 Forbidden`**.
-- **Validasi Query Parameter:**
-  - `format`: `nullable|in:csv,xlsx` (default `'xlsx'`).
-  - `start_date`: `required|date_format:Y-m-d`.
-  - `end_date`: `required|date_format:Y-m-d|after_or_equal:start_date`.
-  - Rentang maksimal: `start_date` ke `end_date` tidak lebih dari **366 hari** (jika lebih $\rightarrow$ error validasi pada `end_date`).
+**Aturan Validasi:**
+- `exam_session_id`: `['required', 'integer', 'exists:exam_sessions,id']`
+- `participant_ids`: `['required', 'array', 'min:1']`
+- `participant_ids.*`:
+  ```php
+  [
+      'integer',
+      Rule::exists('exam_session_participants', 'id')
+          ->where(fn ($q) => $q->where('exam_session_id', $sessionId)),
+  ]
+  ```
+- **Deduplikasi ID:** Sebelum validasi/delete, lakukan `array_values(array_unique(array_map('intval', ...)))` agar ID duplikat tidak menyebabkan hitungan salah.
 
 ---
 
@@ -97,734 +94,269 @@ Karena CSV tidak mendukung *merged cells* dan warna latar belakang:
 
 | No | File | Jenis Perubahan | Deskripsi |
 | :--- | :--- | :--- | :--- |
-| 1 | `app/Services/SimpleXlsxBuilder.php` | **Edit** | Tambahkan style index baru (`2` s/d `6`: header center, tanggal, **hijau**, **kuning**, total), jadikan `columnLetter()` `public`, dan tambahkan method `buildStyledGrid()` dengan dukungan per-cell style & `<mergeCells>`. Method lama `build()` tetap utuh. |
-| 2 | `app/Services/ClassroomAttendanceRecapExportService.php` | **File Baru** | Service untuk membangun matriks tanggal $\times$ mentor dari `classroom_attendances`, menggabungkan multi-classroom dengan `", "`, menghitung `TOTAL PERTEMUAN`, serta menghasilkan download `.xlsx` (berwarna hijau/kuning) dan `.csv`. |
-| 3 | `routes/web.php` | **Edit** | Daftarkan route `GET /admin/classrooms/attendances/export` (`admin.classrooms.attendances.export`) di dalam grup `SuperAdminMiddleware`, sebelum route `/admin/classrooms/{id}`. |
-| 4 | `app/Http/Controllers/Admin/ClassroomScheduleController.php` | **Edit** | Tambahkan method `exportRecap()` untuk validasi parameter tanggal & format, lalu memanggil `ClassroomAttendanceRecapExportService`. |
-| 5 | `resources/views/admin/classrooms/index.blade.php` | **Edit** | Tambahkan tombol **Export Excel** & **Export CSV** di header card Daftar Classroom serta modal pilih filter **Tanggal Mulai** & **Tanggal Akhir** (`#exportAttendanceModal`) beserta JavaScript-nya. |
-| 6 | `tests/Feature/AdminClassroomRecapExportTest.php` | **File Baru** | Automated Feature Test untuk hak akses, validasi tanggal/format, isi matriks CSV & XLSX, pemisah koma `, ` untuk >1 classroom/hari, warna hijau (`s="4"`) & kuning (`s="5"`), `<mergeCells>`, baris `TOTAL PERTEMUAN`, dan tampilan tombol/modal di UI. |
+| 1 | `routes/web.php` | **Edit** | Daftarkan route `POST /admin/session-participants/bulk-delete` (`admin.session-participants.bulk-destroy`) di dalam grup `AdminMiddleware`. |
+| 2 | `app/Http/Controllers/Admin/ExamSessionParticipantController.php` | **Edit** | Tambahkan method `bulkDestroy(Request $request)` dengan proteksi role `admin` (403), validasi lintas sesi, hapus atomic via `DB::transaction`, dan invalidate cache `admin_session_detail_{id}`. |
+| 3 | `resources/views/admin/sessions/show.blade.php` | **Edit** | Tambahkan tombol **Hapus Massal**, modal `#bulkDeleteModal` (dengan search, pilih semua, counter, konfirmasi), styling input modal, dan script JS lengkap. |
+| 4 | `tests/Feature/ExamSessionParticipantBulkDeleteTest.php` | **File Baru** | Automated Feature Test untuk hak akses (guest, basic, admin, admin_sesi, superadmin), validasi payload, proteksi lintas sesi (IDOR), hapus massal beserta cascade ke hasil ujian tanpa menghapus akun `users`, dan tampilan tombol/modal di UI. |
 
 ---
 
 ## 3. Peta Urutan Pengerjaan (Dependency Graph)
 
 ```text
-[Task 1] Service: Update app/Services/SimpleXlsxBuilder.php (tambah style hijau/kuning + buildStyledGrid)
+[Task 1] Route: routes/web.php (POST /admin/session-participants/bulk-delete)
     │
     ▼
-[Task 2] Service Baru: app/Services/ClassroomAttendanceRecapExportService.php
+[Task 2] Controller: app/Http/Controllers/Admin/ExamSessionParticipantController.php (bulkDestroy)
     │
     ▼
-[Task 3] Route: routes/web.php (daftarkan GET /admin/classrooms/attendances/export)
+[Checkpoint 1: php -l & php artisan route:list]
     │
     ▼
-[Task 4] Controller: app/Http/Controllers/Admin/ClassroomScheduleController.php (method exportRecap)
+[Task 3] View: resources/views/admin/sessions/show.blade.php (Tombol, Modal & JS Bulk Delete)
     │
     ▼
-[Checkpoint 1: php -l, route:list & jalankan test export lama AdminMentorAttendanceExportTest]
+[Task 4] Feature Test: tests/Feature/ExamSessionParticipantBulkDeleteTest.php
     │
     ▼
-[Task 5] View: resources/views/admin/classrooms/index.blade.php (tombol Export + Modal filter tanggal)
-    │
-    ▼
-[Task 6] Feature Test: tests/Feature/AdminClassroomRecapExportTest.php
-    │
-    ▼
-[Checkpoint Final: php artisan test & QA Manual Buka File di Excel / LibreOffice / Google Sheets]
+[Checkpoint Final: php artisan test & QA Manual di Browser]
 ```
 
 ---
 
 ## 4. Rincian Langkah Implementasi (Step-by-Step)
 
-### Task 1: Perluas `app/Services/SimpleXlsxBuilder.php` (Tambah Warna Hijau/Kuning & `buildStyledGrid()`)
+### Task 1: Daftarkan Route Bulk Delete di `routes/web.php`
 
-Buka `app/Services/SimpleXlsxBuilder.php` dan lakukan perubahan berikut secara hati-hati (jangan ubah perilaku method `build()` yang sudah ada!):
+Buka `routes/web.php` (sekitar baris **77–81**, di dalam grup `Route::middleware(AdminMiddleware::class)`):
 
-#### 1.1. Tambahkan Konstanta Style di Awal Class (tepat di bawah `class SimpleXlsxBuilder {`)
+Temukan blok:
 ```php
-    public const STYLE_DEFAULT = 0;
-    public const STYLE_HEADER = 1;
-    public const STYLE_HEADER_CENTER = 2;
-    public const STYLE_DATE = 3;
-    public const STYLE_SUBMITTED_GREEN = 4;
-    public const STYLE_PENDING_YELLOW = 5;
-    public const STYLE_TOTAL = 6;
+    Route::post('/admin/session-participants', [\App\Http\Controllers\Admin\ExamSessionParticipantController::class, 'store'])->name('admin.session-participants.store');
+    Route::post('/admin/session-participants/new', [\App\Http\Controllers\Admin\ExamSessionParticipantController::class, 'storeNewUser'])->name('admin.session-participants.store-new');
+    Route::patch('/admin/session-participants/{id}/privilege', [\App\Http\Controllers\Admin\ExamSessionParticipantController::class, 'updatePrivilege'])->name('admin.session-participants.update-privilege');
+    Route::delete('/admin/session-participants/{id}', [\App\Http\Controllers\Admin\ExamSessionParticipantController::class, 'destroy'])->name('admin.session-participants.destroy');
 ```
 
-#### 1.2. Tambahkan Method `buildStyledGrid()` tepat setelah `build()` (sekitar baris **27**)
+Tambahkan route `bulk-delete` tepat di bawah `store-new`:
 ```php
-    /**
-     * Bangun file .xlsx dengan dukungan custom style per sel dan mergeCells (misal matriks rekap presensi).
-     *
-     * @param  array<int, array<int, array{value: string|int|float|null, style?: int}>>  $gridRows
-     * @param  array<int, string>  $mergeCells  Contoh: ['A1:A2', 'B1:B2', 'C1:E1', 'A34:B34']
-     */
-    public function buildStyledGrid(array $gridRows, array $mergeCells = [], string $sheetName = 'Rekap Presensi'): string
-    {
-        $safeSheetName = $this->sanitizeSheetName($sheetName);
-
-        $files = [
-            '[Content_Types].xml' => $this->contentTypesXml(),
-            '_rels/.rels' => $this->rootRelsXml(),
-            'xl/workbook.xml' => $this->workbookXml($safeSheetName),
-            'xl/_rels/workbook.xml.rels' => $this->workbookRelsXml(),
-            'xl/styles.xml' => $this->stylesXml(),
-            'xl/worksheets/sheet1.xml' => $this->styledWorksheetXml($gridRows, $mergeCells),
-        ];
-
-        return $this->buildZip($files);
-    }
-```
-
-#### 1.3. Ubah Visibility `columnLetter()` dari `private` Menjadi `public` (sekitar baris **50**)
-Ubah:
-```php
-    private function columnLetter(int $index): string
-```
-Menjadi:
-```php
-    public function columnLetter(int $index): string
-```
-
-#### 1.4. Perluas `stylesXml()` dengan Menambahkan Style `2` s/d `6` (sekitar baris **106–135**)
-Ganti seluruh isi method `stylesXml()` menjadi:
-
-```php
-    private function stylesXml(): string
-    {
-        return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-            .'<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
-            .'<fonts count="4">'
-            .'<font><sz val="11"/><name val="Calibri"/></font>'
-            .'<font><b/><sz val="11"/><color rgb="FF0F172A"/><name val="Calibri"/></font>'
-            .'<font><sz val="11"/><color rgb="FF166534"/><name val="Calibri"/></font>'
-            .'<font><sz val="11"/><color rgb="FF854D0E"/><name val="Calibri"/></font>'
-            .'</fonts>'
-            .'<fills count="6">'
-            .'<fill><patternFill patternType="none"/></fill>'
-            .'<fill><patternFill patternType="gray125"/></fill>'
-            .'<fill><patternFill patternType="solid"><fgColor rgb="FFE2E8F0"/><bgColor indexed="64"/></patternFill></fill>'
-            .'<fill><patternFill patternType="solid"><fgColor rgb="FFBBF7D0"/><bgColor indexed="64"/></patternFill></fill>'
-            .'<fill><patternFill patternType="solid"><fgColor rgb="FFFEF08A"/><bgColor indexed="64"/></patternFill></fill>'
-            .'<fill><patternFill patternType="solid"><fgColor rgb="FFF1F5F9"/><bgColor indexed="64"/></patternFill></fill>'
-            .'</fills>'
-            .'<borders count="2">'
-            .'<border><left/><right/><top/><bottom/><diagonal/></border>'
-            .'<border>'
-            .'<left style="thin"><color rgb="FFCBD5E1"/></left>'
-            .'<right style="thin"><color rgb="FFCBD5E1"/></right>'
-            .'<top style="thin"><color rgb="FFCBD5E1"/></top>'
-            .'<bottom style="thin"><color rgb="FFCBD5E1"/></bottom>'
-            .'<diagonal/>'
-            .'</border>'
-            .'</borders>'
-            .'<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
-            .'<cellXfs count="7">'
-            // s="0": Default (tetap identik untuk kompatibilitas backward)
-            .'<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1"/>'
-            // s="1": Header default (tetap identik untuk kompatibilitas backward)
-            .'<xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"/>'
-            // s="2": Header center + wrap (Hari, Tanggal, Nama Mentor, nama-nama mentor)
-            .'<xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>'
-            // s="3": Kolom Hari & Tanggal (center)
-            .'<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>'
-            // s="4": HIJAU - Sudah Presensi (bg #BBF7D0, teks #166534)
-            .'<xf numFmtId="0" fontId="2" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>'
-            // s="5": KUNING - Ada Jadwal Tapi Belum Presensi (bg #FEF08A, teks #854D0E)
-            .'<xf numFmtId="0" fontId="3" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>'
-            // s="6": Baris TOTAL PERTEMUAN (bold, bg #F1F5F9, center)
-            .'<xf numFmtId="0" fontId="1" fillId="5" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>'
-            .'</cellXfs>'
-            .'</styleSheet>';
-    }
-```
-
-#### 1.5. Tambahkan Private Method `styledWorksheetXml()` tepat setelah `worksheetXml()` (sekitar baris **204**)
-```php
-    /**
-     * Bangun XML worksheet untuk grid dengan style kustom per sel dan dukungan mergeCells.
-     *
-     * @param  array<int, array<int, array{value: string|int|float|null, style?: int}>>  $gridRows
-     * @param  array<int, string>  $mergeCells
-     */
-    private function styledWorksheetXml(array $gridRows, array $mergeCells = []): string
-    {
-        $maxColCount = 0;
-        $maxLengths = [];
-
-        foreach ($gridRows as $row) {
-            $cells = array_values($row);
-            $count = count($cells);
-            if ($count > $maxColCount) {
-                $maxColCount = $count;
-            }
-
-            foreach ($cells as $colIndex => $cell) {
-                $len = mb_strlen((string) ($cell['value'] ?? ''));
-                if (! isset($maxLengths[$colIndex]) || $len > $maxLengths[$colIndex]) {
-                    $maxLengths[$colIndex] = $len;
-                }
-            }
-        }
-
-        $colsXml = '';
-        if ($maxColCount > 0) {
-            $colsXml .= '<cols>';
-            for ($i = 0; $i < $maxColCount; $i++) {
-                $minWidth = $i < 2 ? 13 : 18;
-                $width = min(max(($maxLengths[$i] ?? $minWidth) + 4, $minWidth), 45);
-                $colNum = $i + 1;
-                $colsXml .= '<col min="'.$colNum.'" max="'.$colNum.'" width="'.$width.'" customWidth="1"/>';
-            }
-            $colsXml .= '</cols>';
-        }
-
-        $sheetData = '<sheetData>';
-        $rowNum = 1;
-
-        foreach ($gridRows as $row) {
-            $sheetData .= '<row r="'.$rowNum.'">';
-            foreach (array_values($row) as $colIndex => $cell) {
-                $cellRef = $this->columnLetter($colIndex).$rowNum;
-                $value = $cell['value'] ?? null;
-                $style = (int) ($cell['style'] ?? self::STYLE_DEFAULT);
-
-                if (is_int($value) || is_float($value)) {
-                    $sheetData .= '<c r="'.$cellRef.'" s="'.$style.'"><v>'.$value.'</v></c>';
-                } else {
-                    $text = $this->escapeXml((string) ($value ?? ''));
-                    $sheetData .= '<c r="'.$cellRef.'" t="inlineStr" s="'.$style.'"><is><t xml:space="preserve">'.$text.'</t></is></c>';
-                }
-            }
-            $sheetData .= '</row>';
-            $rowNum++;
-        }
-
-        $sheetData .= '</sheetData>';
-
-        $mergeXml = '';
-        if (! empty($mergeCells)) {
-            $mergeXml = '<mergeCells count="'.count($mergeCells).'">';
-            foreach ($mergeCells as $ref) {
-                $mergeXml .= '<mergeCell ref="'.$this->escapeXml($ref).'"/>';
-            }
-            $mergeXml .= '</mergeCells>';
-        }
-
-        return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-            .'<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
-            .$colsXml
-            .$sheetData
-            .$mergeXml
-            .'</worksheet>';
-    }
+    Route::post('/admin/session-participants', [\App\Http\Controllers\Admin\ExamSessionParticipantController::class, 'store'])->name('admin.session-participants.store');
+    Route::post('/admin/session-participants/new', [\App\Http\Controllers\Admin\ExamSessionParticipantController::class, 'storeNewUser'])->name('admin.session-participants.store-new');
+    Route::post('/admin/session-participants/bulk-delete', [\App\Http\Controllers\Admin\ExamSessionParticipantController::class, 'bulkDestroy'])->name('admin.session-participants.bulk-destroy');
+    Route::patch('/admin/session-participants/{id}/privilege', [\App\Http\Controllers\Admin\ExamSessionParticipantController::class, 'updatePrivilege'])->name('admin.session-participants.update-privilege');
+    Route::delete('/admin/session-participants/{id}', [\App\Http\Controllers\Admin\ExamSessionParticipantController::class, 'destroy'])->name('admin.session-participants.destroy');
 ```
 
 ---
 
-### Task 2: Buat Service Baru `app/Services/ClassroomAttendanceRecapExportService.php`
+### Task 2: Tambahkan Method `bulkDestroy()` di `app/Http/Controllers/Admin/ExamSessionParticipantController.php`
 
-Buat file baru `app/Services/ClassroomAttendanceRecapExportService.php` dengan isi lengkap berikut:
+Buka `app/Http/Controllers/Admin/ExamSessionParticipantController.php`:
 
+#### 2.1. Tambahkan Import `Cache`, `DB`, dan `Rule` di Bagian Atas File (sekitar baris **5–11**)
 ```php
-<?php
-
-namespace App\Services;
-
-use App\Models\ClassroomAttendance;
-use App\Models\User;
-use Carbon\Carbon;
-use Carbon\CarbonPeriod;
-use Illuminate\Http\Response;
-use Illuminate\Support\Collection;
-use Symfony\Component\HttpFoundation\StreamedResponse;
-
-class ClassroomAttendanceRecapExportService
-{
-    private const DAY_NAMES = [
-        0 => 'Minggu',
-        1 => 'Senin',
-        2 => 'Selasa',
-        3 => 'Rabu',
-        4 => 'Kamis',
-        5 => 'Jumat',
-        6 => 'Sabtu',
-    ];
-
-    public function __construct(
-        private readonly SimpleXlsxBuilder $xlsxBuilder
-    ) {}
-
-    /**
-     * Membangun data matriks rekap presensi:
-     * - Baris: seluruh tanggal dari start_date s/d end_date (ascending)
-     * - Kolom: seluruh mentor (role admin_sesi, urut nama)
-     * - Sel: daftar nama classroom dipisah ", " + status warna ('empty' | 'submitted' | 'pending')
-     * - Total: jumlah pertemuan yang sudah presensi (submitted_at !== null) per mentor
-     *
-     * @return array{
-     *     mentors: Collection<int, User>,
-     *     rows: array<int, array{day_name: string, date: string, cells: array<int, array{text: string, status: string}>}>,
-     *     totals: array<int, int>
-     * }
-     */
-    public function buildMatrixData(string $startDate, string $endDate): array
-    {
-        $mentors = User::where('role', 'admin_sesi')
-            ->orderBy('name')
-            ->orderBy('id')
-            ->get(['id', 'name']);
-
-        $attendances = ClassroomAttendance::with('classroom:id,name')
-            ->whereNotNull('mentor_id')
-            ->whereDate('meeting_date', '>=', $startDate)
-            ->whereDate('meeting_date', '<=', $endDate)
-            ->orderBy('meeting_date')
-            ->orderBy('id')
-            ->get();
-
-        // Kelompokkan transaksi presensi berdasarkan [tanggal][mentor_id]
-        $grouped = [];
-        foreach ($attendances as $attendance) {
-            if (! $attendance->meeting_date || ! $attendance->mentor_id) {
-                continue;
-            }
-
-            $dateKey = $attendance->meeting_date->format('Y-m-d');
-            $mentorId = (int) $attendance->mentor_id;
-            $grouped[$dateKey][$mentorId][] = $attendance;
-        }
-
-        $totals = [];
-        foreach ($mentors as $mentor) {
-            $totals[(int) $mentor->id] = 0;
-        }
-
-        $period = CarbonPeriod::create(
-            Carbon::createFromFormat('Y-m-d', $startDate)->startOfDay(),
-            Carbon::createFromFormat('Y-m-d', $endDate)->startOfDay()
-        );
-
-        $rows = [];
-        foreach ($period as $date) {
-            $dateKey = $date->format('Y-m-d');
-            $dayName = self::DAY_NAMES[$date->dayOfWeek];
-            $cells = [];
-
-            foreach ($mentors as $mentor) {
-                $mentorId = (int) $mentor->id;
-                $items = $grouped[$dateKey][$mentorId] ?? [];
-
-                if (empty($items)) {
-                    $cells[$mentorId] = [
-                        'text' => '',
-                        'status' => 'empty',
-                    ];
-
-                    continue;
-                }
-
-                $classroomNames = [];
-                $submittedCount = 0;
-                $hasPending = false;
-
-                foreach ($items as $item) {
-                    $classroomNames[] = $item->classroom?->name ?? '-';
-                    if ($item->isSubmitted()) {
-                        $submittedCount++;
-                    } else {
-                        $hasPending = true;
-                    }
-                }
-
-                $totals[$mentorId] += $submittedCount;
-
-                $cells[$mentorId] = [
-                    'text' => implode(', ', $classroomNames),
-                    'status' => $hasPending ? 'pending' : 'submitted',
-                ];
-            }
-
-            $rows[] = [
-                'day_name' => $dayName,
-                'date' => $dateKey,
-                'cells' => $cells,
-            ];
-        }
-
-        return [
-            'mentors' => $mentors,
-            'rows' => $rows,
-            'totals' => $totals,
-        ];
-    }
-
-    /**
-     * Buat nama file download yang informatif.
-     */
-    public function buildFilename(string $startDate, string $endDate, string $extension): string
-    {
-        $timestamp = now('Asia/Jakarta')->format('Ymd_His');
-
-        return "Rekap_Presensi_Classroom_{$startDate}_sd_{$endDate}_{$timestamp}.{$extension}";
-    }
-
-    /**
-     * Export matriks rekap presensi ke format CSV (UTF-8 BOM + proteksi CSV formula injection).
-     */
-    public function exportCsv(string $startDate, string $endDate): StreamedResponse
-    {
-        $fileName = $this->buildFilename($startDate, $endDate, 'csv');
-        $matrix = $this->buildMatrixData($startDate, $endDate);
-        $mentors = $matrix['mentors'];
-
-        $headerRow = ['Hari', 'Tanggal'];
-        foreach ($mentors as $mentor) {
-            $headerRow[] = $mentor->name;
-        }
-
-        $responseHeaders = [
-            'Content-Type' => 'text/csv; charset=UTF-8',
-            'Content-Disposition' => 'attachment; filename="'.$fileName.'"',
-            'Pragma' => 'no-cache',
-            'Cache-Control' => 'no-store, no-cache, must-revalidate, post-check=0, pre-check=0',
-            'Expires' => '0',
-        ];
-
-        return response()->stream(function () use ($headerRow, $matrix, $mentors) {
-            $handle = fopen('php://output', 'w');
-
-            // UTF-8 BOM agar Microsoft Excel otomatis membaca UTF-8 dengan benar
-            fwrite($handle, "\xEF\xBB\xBF");
-
-            fputcsv($handle, array_map(fn ($cell) => $this->sanitizeCsvCell($cell), $headerRow));
-
-            foreach ($matrix['rows'] as $row) {
-                $csvRow = [
-                    $row['day_name'],
-                    $row['date'],
-                ];
-
-                foreach ($mentors as $mentor) {
-                    $cell = $row['cells'][(int) $mentor->id] ?? ['text' => '', 'status' => 'empty'];
-                    $csvRow[] = $cell['text'];
-                }
-
-                fputcsv($handle, array_map(fn ($cell) => $this->sanitizeCsvCell($cell), $csvRow));
-            }
-
-            // Baris paling bawah: TOTAL PERTEMUAN
-            $totalRow = ['TOTAL PERTEMUAN', ''];
-            foreach ($mentors as $mentor) {
-                $totalRow[] = (int) ($matrix['totals'][(int) $mentor->id] ?? 0);
-            }
-            fputcsv($handle, array_map(fn ($cell) => $this->sanitizeCsvCell($cell), $totalRow));
-
-            fclose($handle);
-        }, 200, $responseHeaders);
-    }
-
-    /**
-     * Export matriks rekap presensi ke format Excel (.xlsx asli) dengan warna hijau (sudah presensi),
-     * kuning (ada jadwal belum presensi), header merge seperti example.xlsx, dan baris TOTAL PERTEMUAN.
-     */
-    public function exportXlsx(string $startDate, string $endDate): Response
-    {
-        $fileName = $this->buildFilename($startDate, $endDate, 'xlsx');
-        $matrix = $this->buildMatrixData($startDate, $endDate);
-        $mentors = $matrix['mentors'];
-        $mentorCount = $mentors->count();
-
-        $gridRows = [];
-        $mergeCells = ['A1:A2', 'B1:B2'];
-
-        // Baris 1: Hari | Tanggal | Nama Mentor (merged lintas seluruh kolom mentor)
-        $row1 = [
-            ['value' => 'Hari', 'style' => SimpleXlsxBuilder::STYLE_HEADER_CENTER],
-            ['value' => 'Tanggal', 'style' => SimpleXlsxBuilder::STYLE_HEADER_CENTER],
-        ];
-        if ($mentorCount > 0) {
-            $row1[] = ['value' => 'Nama Mentor', 'style' => SimpleXlsxBuilder::STYLE_HEADER_CENTER];
-            for ($i = 1; $i < $mentorCount; $i++) {
-                $row1[] = ['value' => '', 'style' => SimpleXlsxBuilder::STYLE_HEADER_CENTER];
-            }
-            if ($mentorCount > 1) {
-                $lastColLetter = $this->xlsxBuilder->columnLetter(1 + $mentorCount);
-                $mergeCells[] = 'C1:'.$lastColLetter.'1';
-            }
-        }
-        $gridRows[] = $row1;
-
-        // Baris 2: (kosong merged) | (kosong merged) | Nama tiap mentor
-        $row2 = [
-            ['value' => '', 'style' => SimpleXlsxBuilder::STYLE_HEADER_CENTER],
-            ['value' => '', 'style' => SimpleXlsxBuilder::STYLE_HEADER_CENTER],
-        ];
-        foreach ($mentors as $mentor) {
-            $row2[] = ['value' => $mentor->name, 'style' => SimpleXlsxBuilder::STYLE_HEADER_CENTER];
-        }
-        $gridRows[] = $row2;
-
-        // Baris 3 dst.: Data setiap tanggal
-        foreach ($matrix['rows'] as $row) {
-            $dataRow = [
-                ['value' => $row['day_name'], 'style' => SimpleXlsxBuilder::STYLE_DATE],
-                ['value' => $row['date'], 'style' => SimpleXlsxBuilder::STYLE_DATE],
-            ];
-
-            foreach ($mentors as $mentor) {
-                $cell = $row['cells'][(int) $mentor->id] ?? ['text' => '', 'status' => 'empty'];
-                $style = match ($cell['status']) {
-                    'submitted' => SimpleXlsxBuilder::STYLE_SUBMITTED_GREEN,
-                    'pending' => SimpleXlsxBuilder::STYLE_PENDING_YELLOW,
-                    default => SimpleXlsxBuilder::STYLE_DEFAULT,
-                };
-
-                $dataRow[] = [
-                    'value' => $cell['text'],
-                    'style' => $style,
-                ];
-            }
-
-            $gridRows[] = $dataRow;
-        }
-
-        // Baris paling bawah sendiri: TOTAL PERTEMUAN
-        $totalRowNumber = count($gridRows) + 1;
-        $totalRow = [
-            ['value' => 'TOTAL PERTEMUAN', 'style' => SimpleXlsxBuilder::STYLE_TOTAL],
-            ['value' => '', 'style' => SimpleXlsxBuilder::STYLE_TOTAL],
-        ];
-        foreach ($mentors as $mentor) {
-            $totalRow[] = [
-                'value' => (int) ($matrix['totals'][(int) $mentor->id] ?? 0),
-                'style' => SimpleXlsxBuilder::STYLE_TOTAL,
-            ];
-        }
-        $gridRows[] = $totalRow;
-        $mergeCells[] = "A{$totalRowNumber}:B{$totalRowNumber}";
-
-        $binary = $this->xlsxBuilder->buildStyledGrid($gridRows, $mergeCells, 'Rekap Presensi');
-
-        return response($binary, 200, [
-            'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-            'Content-Disposition' => 'attachment; filename="'.$fileName.'"',
-            'Content-Length' => (string) strlen($binary),
-            'Pragma' => 'no-cache',
-            'Cache-Control' => 'no-store, no-cache, must-revalidate, post-check=0, pre-check=0',
-            'Expires' => '0',
-        ]);
-    }
-
-    /**
-     * Cegah CSV Formula Injection tanpa mengubah tanda '-' tunggal.
-     */
-    private function sanitizeCsvCell(string|int|float|null $value): string
-    {
-        $text = (string) ($value ?? '');
-
-        if ($text === '' || $text === '-') {
-            return $text;
-        }
-
-        $firstChar = $text[0];
-        if (in_array($firstChar, ['=', '+', '-', '@', "\t", "\r"], true)) {
-            return "'".$text;
-        }
-
-        return $text;
-    }
-}
-```
-
----
-
-### Task 3: Daftarkan Route Export di `routes/web.php`
-
-Buka `routes/web.php` (sekitar baris **118–126**, di dalam grup `SuperAdminMiddleware`), lalu tambahkan route `admin.classrooms.attendances.export` tepat setelah `today-schedules` dan **SEBELUM** `Route::get('/admin/classrooms/{id}', ...)`:
-
-```php
-        Route::get('/admin/classrooms/today-schedules', [\App\Http\Controllers\Admin\ClassroomScheduleController::class, 'todaySchedules'])->name('admin.classrooms.today-schedules.index');
-        Route::get('/admin/classrooms/attendances/export', [\App\Http\Controllers\Admin\ClassroomScheduleController::class, 'exportRecap'])->name('admin.classrooms.attendances.export');
-        Route::post('/admin/classrooms', [\App\Http\Controllers\Admin\ClassroomController::class, 'store'])->name('admin.classrooms.store');
-```
-
----
-
-### Task 4: Tambahkan Method `exportRecap()` di `app/Http/Controllers/Admin/ClassroomScheduleController.php`
-
-Buka `app/Http/Controllers/Admin/ClassroomScheduleController.php`:
-
-#### 4.1. Tambahkan Import `ClassroomAttendanceRecapExportService` dan `Carbon` (sekitar baris **5–15**)
-```php
-use App\Services\ClassroomAttendanceGeneratorService;
-use App\Services\ClassroomAttendanceRecapExportService;
+use App\Http\Controllers\Controller;
+use App\Models\ExamSessionParticipant;
 use App\Traits\ResponseTrait;
-use Carbon\Carbon;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 ```
 
-#### 4.2. Tambahkan Method `exportRecap()` tepat setelah `todaySchedules()` (sekitar baris **78**)
+#### 2.2. Tambahkan Method `bulkDestroy()` tepat setelah `destroy($id)` (sekitar baris **114**)
 ```php
-    /**
-     * Export rekap presensi semua classroom & mentor (format matriks Excel/CSV) sesuai rentang tanggal.
-     */
-    public function exportRecap(Request $request, ClassroomAttendanceRecapExportService $exportService)
+    public function bulkDestroy(Request $request)
     {
-        $validator = Validator::make($request->all(), [
-            'format' => ['nullable', 'in:csv,xlsx'],
-            'start_date' => ['required', 'date_format:Y-m-d'],
-            'end_date' => ['required', 'date_format:Y-m-d', 'after_or_equal:start_date'],
+        if (auth()->user()->role === 'admin') {
+            return $this->errorResponse('Akses Ditolak. Role Admin tidak memiliki izin menghapus peserta.', 403);
+        }
+
+        $sessionId = $request->input('exam_session_id');
+        $rawParticipantIds = $request->input('participant_ids');
+        $normalizedIds = is_array($rawParticipantIds)
+            ? array_values(array_unique(array_filter(
+                $rawParticipantIds,
+                fn ($id) => is_numeric($id) && (int) $id > 0
+            )))
+            : $rawParticipantIds;
+
+        $payload = [
+            'exam_session_id' => $sessionId,
+            'participant_ids' => is_array($normalizedIds)
+                ? array_map('intval', $normalizedIds)
+                : $normalizedIds,
+        ];
+
+        $validator = Validator::make($payload, [
+            'exam_session_id' => ['required', 'integer', 'exists:exam_sessions,id'],
+            'participant_ids' => ['required', 'array', 'min:1'],
+            'participant_ids.*' => [
+                'integer',
+                Rule::exists('exam_session_participants', 'id')
+                    ->where(fn ($q) => $q->where('exam_session_id', (int) $sessionId)),
+            ],
         ], [
-            'format.in' => 'Format export harus csv atau xlsx.',
-            'start_date.required' => 'Tanggal mulai wajib diisi.',
-            'start_date.date_format' => 'Format tanggal mulai harus YYYY-MM-DD.',
-            'end_date.required' => 'Tanggal akhir wajib diisi.',
-            'end_date.date_format' => 'Format tanggal akhir harus YYYY-MM-DD.',
-            'end_date.after_or_equal' => 'Tanggal akhir harus sama atau setelah tanggal mulai.',
+            'exam_session_id.required' => 'Sesi ujian wajib ditentukan.',
+            'exam_session_id.exists' => 'Sesi ujian tidak ditemukan.',
+            'participant_ids.required' => 'Pilih minimal 1 peserta yang akan dihapus.',
+            'participant_ids.min' => 'Pilih minimal 1 peserta yang akan dihapus.',
+            'participant_ids.*.exists' => 'Terdapat peserta yang tidak terdaftar pada sesi ujian ini.',
         ]);
 
-        $validator->after(function (\Illuminate\Validation\Validator $v) use ($request) {
-            if ($v->errors()->has('start_date') || $v->errors()->has('end_date')) {
-                return;
-            }
+        if ($validator->fails()) {
+            return $this->validationResponse($validator->errors());
+        }
 
-            $start = Carbon::createFromFormat('Y-m-d', (string) $request->input('start_date'))->startOfDay();
-            $end = Carbon::createFromFormat('Y-m-d', (string) $request->input('end_date'))->startOfDay();
+        $validatedSessionId = (int) $payload['exam_session_id'];
+        $participantIds = $payload['participant_ids'];
 
-            if ($start->diffInDays($end) > 366) {
-                $v->errors()->add('end_date', 'Rentang tanggal export maksimal 366 hari.');
-            }
+        $deletedCount = DB::transaction(function () use ($validatedSessionId, $participantIds): int {
+            return ExamSessionParticipant::where('exam_session_id', $validatedSessionId)
+                ->whereIn('id', $participantIds)
+                ->delete();
         });
 
-        $validated = $validator->validate();
-
-        $format = $validated['format'] ?? 'xlsx';
-        $startDate = $validated['start_date'];
-        $endDate = $validated['end_date'];
-
-        if ($format === 'csv') {
-            return $exportService->exportCsv($startDate, $endDate);
+        if ($deletedCount > 0) {
+            Cache::forget("admin_session_detail_{$validatedSessionId}");
         }
 
-        return $exportService->exportXlsx($startDate, $endDate);
+        return $this->successResponse([
+            'deleted_count' => $deletedCount,
+        ], "{$deletedCount} peserta berhasil dihapus dari sesi");
     }
 ```
 
+> **Catatan:** Jangan hapus akun di tabel `users`! Query `ExamSessionParticipant::where(...)->delete()` hanya menghapus pendaftaran peserta pada sesi tersebut beserta data terkait sesi via FK cascade (`user_answers`, `exam_results`, `participant_questions`, `participant_category_statuses`).
+
 ---
 
-### Checkpoint 1: Verifikasi Syntax, Route, & Test Export Lama
-
-Jalankan perintah berikut untuk memastikan tidak ada syntax error, route terdaftar benar, dan export presensi per mentor yang lama (`AdminMentorAttendanceExportTest`) tidak rusak:
+### Checkpoint 1: Cek Syntax PHP & Route
 
 ```bash
-php -l app/Services/SimpleXlsxBuilder.php && \
-php -l app/Services/ClassroomAttendanceRecapExportService.php && \
-php -l app/Http/Controllers/Admin/ClassroomScheduleController.php && \
-php artisan route:list --name=admin.classrooms.attendances.export && \
-php artisan test tests/Feature/AdminMentorAttendanceExportTest.php
+php -l app/Http/Controllers/Admin/ExamSessionParticipantController.php && \
+php artisan route:list --name=admin.session-participants.bulk-destroy
 ```
 
-Pastikan semua **PASS** sebelum lanjut ke Task 5!
+Pastikan tidak ada syntax error dan route `POST admin/session-participants/bulk-delete` tampil pada `route:list`.
 
 ---
 
-### Task 5: Tambahkan Tombol Export & Modal Filter Tanggal di `resources/views/admin/classrooms/index.blade.php`
+### Task 3: Tambahkan Tombol, Modal, CSS, & JS Bulk Delete di `resources/views/admin/sessions/show.blade.php`
 
-Buka `resources/views/admin/classrooms/index.blade.php`:
+Buka `resources/views/admin/sessions/show.blade.php` dan lakukan 4 perubahan berikut:
 
-#### 5.1. Tambahkan Tombol **Export Excel** & **Export CSV** di Baris Aksi (sekitar baris **32–39**)
-Tepat di atas `<a href="{{ route('admin.classrooms.today-schedules.index') }}" ...>`, sisipkan 2 tombol berikut:
-
-```blade
-            <button type="button"
-                    onclick="openExportAttendanceModal('xlsx')"
-                    class="btn-primary"
-                    style="flex-shrink: 0; background: #059669;">
-                <i class="fas fa-file-excel"></i> Export Excel
-            </button>
-
-            <button type="button"
-                    onclick="openExportAttendanceModal('csv')"
-                    class="btn-primary"
-                    style="flex-shrink: 0; background: #ffffff; color: #0f766e; border: 1px solid #0f766e;">
-                <i class="fas fa-file-csv"></i> Export CSV
-            </button>
+#### 3.1. Tambahkan Selector `#bulkDeleteModal` pada `<style>` (baris **17–26**)
+Ubah:
+```css
+    #participantModal .form-input,
+    #newUserModal .form-input,
+    #participantModal select.form-input,
+    #newUserModal select.form-input,
+    #participantModal input,
+    #newUserModal input {
+        background: #ffffff !important;
+        color: #0f172a !important;
+        border: 1px solid var(--glass-border) !important;
+    }
+```
+Menjadi:
+```css
+    #participantModal .form-input,
+    #newUserModal .form-input,
+    #bulkDeleteModal .form-input,
+    #participantModal select.form-input,
+    #newUserModal select.form-input,
+    #bulkDeleteModal select.form-input,
+    #participantModal input,
+    #newUserModal input,
+    #bulkDeleteModal input {
+        background: #ffffff !important;
+        color: #0f172a !important;
+        border: 1px solid var(--glass-border) !important;
+    }
 ```
 
-#### 5.2. Tambahkan Modal Filter Tanggal Export (sebelum tag `<style>` / `@endsection`, sekitar baris **150**)
-Tepat setelah penutup `</div>` card Daftar Classroom (sebelum `<style>`), tambahkan markup modal berikut:
-
+#### 3.2. Tambahkan Tombol **Hapus Massal** di Header Daftar Peserta (baris **178–185**)
+Di dalam blok `@if(auth()->user()->role !== 'admin')`, tambahkan tombol **Hapus Massal**:
 ```blade
-@php
-    $defaultExportStartDate = now('Asia/Jakarta')->startOfMonth()->toDateString();
-    $defaultExportEndDate = now('Asia/Jakarta')->endOfMonth()->toDateString();
-@endphp
+            @if(auth()->user()->role !== 'admin')
+            <button type="button" class="btn-primary" onclick="openBulkDeleteModal()" style="height: 38px; font-size: 0.85rem; background: rgba(239, 68, 68, 0.1); border: 1px solid #ef4444; color: #dc2626;">
+                <i class="fas fa-trash-alt"></i> Hapus Massal
+            </button>
+            <button class="btn-primary" onclick="openNewUserModal()" style="height: 38px; font-size: 0.85rem; background: transparent; border: 1px solid var(--accent); color: var(--accent);">
+                <i class="fas fa-plus"></i> Buat Peserta Baru
+            </button>
+            <button class="btn-primary" onclick="openParticipantModal()" style="height: 38px; font-size: 0.85rem;">
+                <i class="fas fa-user-plus"></i> Tambah Peserta
+            </button>
+            @endif
+```
 
-<!-- Modal Filter Export Rekap Presensi (Excel / CSV) -->
-<div class="modal-overlay" id="exportAttendanceModal">
-    <div class="modal-content glass animate-fade-in" style="max-width: 500px; width: 92%; text-align: left;">
-        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 18px;">
+#### 3.3. Tambahkan Markup Modal `#bulkDeleteModal` (tepat sebelum `@endif` pada baris **387**, setelah `#newUserModal`)
+```blade
+<!-- Bulk Delete Participants Modal -->
+<div class="modal-overlay" id="bulkDeleteModal">
+    <div class="modal-content glass animate-fade-in" style="max-width: 760px; width: 92%;">
+        <div class="modal-header">
             <div>
-                <h3 id="exportModalTitle" style="font-family: 'Outfit', sans-serif; margin: 0;">Export Rekap Presensi</h3>
-                <p style="color: var(--text-secondary); font-size: 0.85rem; margin: 4px 0 0 0;">
-                    Pilih rentang tanggal pertemuan untuk diekspor (baris = tanggal, kolom = mentor).
+                <h3 style="margin: 0; color: #dc2626;"><i class="fas fa-trash-alt" style="margin-right: 8px;"></i>Hapus Peserta Massal</h3>
+                <p style="font-size: 0.82rem; color: var(--text-secondary); margin: 4px 0 0 0;">
+                    Pilih peserta yang ingin dihapus dari sesi <strong>{{ $session->name }}</strong>. Akun user tidak akan terhapus.
                 </p>
             </div>
-            <button type="button" class="btn-icon" onclick="closeExportAttendanceModal()" title="Tutup">
-                <i class="fas fa-times"></i>
-            </button>
+            <button type="button" class="close-modal" onclick="closeBulkDeleteModal()">&times;</button>
         </div>
 
-        <form id="exportAttendanceForm" onsubmit="submitExportAttendance(event)">
-            <input type="hidden" id="exportFormatInput" name="format" value="xlsx">
-
-            <div class="form-group">
-                <label for="exportStartDate">Tanggal Mulai <span style="color: #ef4444;">*</span></label>
-                <input type="date"
-                       id="exportStartDate"
-                       name="start_date"
+        <div style="margin-bottom: 16px;">
+            <div style="position: relative; margin-bottom: 14px;">
+                <i class="fas fa-search" style="position: absolute; left: 16px; top: 50%; transform: translateY(-50%); color: var(--text-secondary);"></i>
+                <input type="text"
+                       id="bulkDeleteSearchInput"
                        class="form-input"
-                       value="{{ $defaultExportStartDate }}"
-                       required>
+                       placeholder="Cari nama, kode akses, email, atau WhatsApp peserta..."
+                       style="padding-left: 44px; margin-bottom: 0;">
             </div>
-
-            <div class="form-group">
-                <label for="exportEndDate">Tanggal Akhir <span style="color: #ef4444;">*</span></label>
-                <input type="date"
-                       id="exportEndDate"
-                       name="end_date"
-                       class="form-input"
-                       value="{{ $defaultExportEndDate }}"
-                       required>
-                <small style="color: var(--text-secondary); display: block; margin-top: 4px;">
-                    Rentang maksimal 366 hari. Baris paling bawah berisi <strong>TOTAL PERTEMUAN</strong> per mentor.
-                </small>
+            <div style="display: flex; justify-content: space-between; align-items: center; padding: 0 8px; flex-wrap: wrap; gap: 10px;">
+                <label style="display: flex; align-items: center; gap: 8px; font-size: 0.9rem; cursor: pointer; margin-bottom: 0;">
+                    <input type="checkbox" id="selectAllBulkDelete" onchange="toggleSelectAllBulkDelete(this)">
+                    <span>Pilih Semua yang Tampil</span>
+                </label>
+                <div style="display: flex; align-items: center; gap: 12px;">
+                    <button type="button" onclick="clearBulkDeleteSelection()" style="background: none; border: none; color: var(--text-secondary); font-size: 0.82rem; cursor: pointer; text-decoration: underline;">
+                        Reset Pilihan
+                    </button>
+                    <div id="bulkDeleteSelectedCount" style="font-size: 0.85rem; color: #dc2626; font-weight: 600;">0 peserta dipilih</div>
+                </div>
             </div>
+        </div>
 
-            <div id="exportColorLegend" style="padding: 12px 14px; border-radius: 10px; background: #f8fafc; border: 1px solid var(--glass-border); margin-bottom: 18px; font-size: 0.82rem; color: var(--text-secondary);">
-                <div style="font-weight: 600; color: var(--text-primary); margin-bottom: 6px;">Keterangan Warna Excel:</div>
-                <div style="display: flex; gap: 14px; flex-wrap: wrap; align-items: center;">
-                    <span style="display: inline-flex; align-items: center; gap: 6px;">
-                        <span style="width: 14px; height: 14px; border-radius: 4px; background: #bbf7d0; border: 1px solid #86efac; display: inline-block;"></span>
-                        Sudah Presensi
-                    </span>
-                    <span style="display: inline-flex; align-items: center; gap: 6px;">
-                        <span style="width: 14px; height: 14px; border-radius: 4px; background: #fef08a; border: 1px solid #fde047; display: inline-block;"></span>
-                        Ada Jadwal (Belum Presensi)
-                    </span>
+        <form id="bulkDeleteForm" onsubmit="submitBulkDeleteParticipants(event)">
+            <div style="max-height: 380px; overflow-y: auto; border: 1px solid var(--glass-border); border-radius: 12px; margin-bottom: 20px;">
+                <div class="table-responsive">
+                    <table class="data-table" style="margin-bottom: 0;">
+                        <thead>
+                            <tr>
+                                <th style="width: 50px; text-align: center;">PILIH</th>
+                                <th style="width: 120px;">KODE AKSES</th>
+                                <th>NAMA PESERTA</th>
+                                <th style="width: 140px;">WHATSAPP</th>
+                                <th style="width: 100px;">PRIVILEGE</th>
+                            </tr>
+                        </thead>
+                        <tbody id="bulkDeleteListBody">
+                            <!-- Rendered dynamically by JS from allParticipants -->
+                        </tbody>
+                    </table>
                 </div>
             </div>
 
-            <div style="display: flex; justify-content: flex-end; gap: 10px;">
-                <button type="button"
-                        class="btn-primary"
-                        style="background: #ffffff; color: var(--text-primary); border: 1px solid var(--glass-border);"
-                        onclick="closeExportAttendanceModal()">
-                    Batal
-                </button>
-                <button type="submit" id="confirmExportBtn" class="btn-primary" style="background: #059669;">
-                    <i class="fas fa-download"></i> Download Excel
+            <div style="display: flex; gap: 12px; justify-content: flex-end;">
+                <button type="button" class="btn-primary" style="background: #ffffff; border: 1px solid var(--glass-border); color: var(--text-primary);" onclick="closeBulkDeleteModal()">Batal</button>
+                <button type="submit" class="btn-primary" id="submitBulkDeleteBtn" style="background: #dc2626;" disabled>
+                    <i class="fas fa-trash-alt"></i> Hapus Terpilih
                 </button>
             </div>
         </form>
@@ -832,452 +364,447 @@ Tepat setelah penutup `</div>` card Daftar Classroom (sebelum `<style>`), tambah
 </div>
 ```
 
-#### 5.3. Tambahkan Script Handler Modal di `@push('scripts')` (bagian bawah `index.blade.php`)
-Di dalam tag `<script> ... </script>` (setelah fungsi `deleteClassroom`), tambahkan:
+#### 3.4. Tambahkan Logika JavaScript Bulk Delete di `@push('scripts')` (sebelum penutup `</script>`, sekitar baris **1053**)
+Tambahkan blok JavaScript berikut (dilengkapi helper `escapeHtml`, `Set` untuk menyimpan pilihan lintas pencarian, dan null-check agar aman untuk role `admin`):
 
 ```javascript
-    const exportRecapBaseUrl = "{{ route('admin.classrooms.attendances.export') }}";
+    // ======================== BULK DELETE PARTICIPANTS MODAL ========================
+    const bulkDeleteModal = document.getElementById('bulkDeleteModal');
+    const bulkDeleteSearchInput = document.getElementById('bulkDeleteSearchInput');
+    const selectedBulkDeleteIds = new Set();
 
-    function openExportAttendanceModal(format) {
-        const safeFormat = format === 'csv' ? 'csv' : 'xlsx';
-        const isExcel = safeFormat === 'xlsx';
-
-        document.getElementById('exportFormatInput').value = safeFormat;
-        document.getElementById('exportModalTitle').innerText = isExcel
-            ? 'Export Rekap Presensi (Excel)'
-            : 'Export Rekap Presensi (CSV)';
-
-        const legendEl = document.getElementById('exportColorLegend');
-        if (legendEl) {
-            legendEl.style.display = isExcel ? 'block' : 'none';
-        }
-
-        const confirmBtn = document.getElementById('confirmExportBtn');
-        if (confirmBtn) {
-            confirmBtn.style.background = isExcel ? '#059669' : '#0f766e';
-            confirmBtn.innerHTML = isExcel
-                ? '<i class="fas fa-file-excel"></i> Download Excel'
-                : '<i class="fas fa-file-csv"></i> Download CSV';
-        }
-
-        document.getElementById('exportAttendanceModal').classList.add('active');
+    function escapeHtmlSafe(value) {
+        return String(value ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#039;');
     }
 
-    function closeExportAttendanceModal() {
-        document.getElementById('exportAttendanceModal').classList.remove('active');
-    }
+    function getFilteredBulkDeleteParticipants() {
+        const term = (bulkDeleteSearchInput?.value || '').trim().toLowerCase();
+        if (!term) return allParticipants;
 
-    function submitExportAttendance(event) {
-        event.preventDefault();
-
-        const format = document.getElementById('exportFormatInput').value || 'xlsx';
-        const startDate = document.getElementById('exportStartDate').value;
-        const endDate = document.getElementById('exportEndDate').value;
-
-        if (!startDate || !endDate) {
-            showToast('Tanggal mulai dan tanggal akhir wajib diisi.', 'error');
-            return;
-        }
-
-        if (endDate < startDate) {
-            showToast('Tanggal akhir harus sama atau setelah tanggal mulai.', 'error');
-            return;
-        }
-
-        const startMs = new Date(`${startDate}T00:00:00`).getTime();
-        const endMs = new Date(`${endDate}T00:00:00`).getTime();
-        const diffDays = Math.round((endMs - startMs) / (1000 * 60 * 60 * 24));
-        if (diffDays > 366) {
-            showToast('Rentang tanggal export maksimal 366 hari.', 'error');
-            return;
-        }
-
-        const params = new URLSearchParams({
-            format: format,
-            start_date: startDate,
-            end_date: endDate
+        return allParticipants.filter(p => {
+            const haystack = [
+                p.name || '',
+                p.access_code || '',
+                p.whatsapp || '',
+                p.user?.email || ''
+            ].join(' ').toLowerCase();
+            return haystack.includes(term);
         });
-
-        closeExportAttendanceModal();
-        window.location.href = `${exportRecapBaseUrl}?${params.toString()}`;
     }
 
-    // Tutup modal jika klik area overlay di luar kotak modal
-    document.getElementById('exportAttendanceModal').addEventListener('click', function(e) {
-        if (e.target === this) {
-            closeExportAttendanceModal();
+    function renderBulkDeleteList() {
+        const tbody = document.getElementById('bulkDeleteListBody');
+        const selectAllCheckbox = document.getElementById('selectAllBulkDelete');
+        if (!tbody) return;
+
+        const visibleItems = getFilteredBulkDeleteParticipants();
+
+        if (!visibleItems.length) {
+            tbody.innerHTML = `
+                <tr>
+                    <td colspan="5" style="text-align: center; padding: 36px; color: var(--text-secondary);">
+                        ${allParticipants.length === 0 ? 'Belum ada peserta terdaftar pada sesi ini.' : 'Tidak ada peserta yang cocok dengan pencarian.'}
+                    </td>
+                </tr>
+            `;
+            if (selectAllCheckbox) selectAllCheckbox.checked = false;
+            updateBulkDeleteSelectedCount();
+            return;
         }
-    });
+
+        tbody.innerHTML = visibleItems.map(p => {
+            const id = Number(p.id);
+            const checked = selectedBulkDeleteIds.has(id);
+            const roleName = p.user?.role || 'basic';
+            const privilege = (p.privilege || 'general');
+            const privBg = privilege === 'premium' ? 'rgba(234, 179, 8, 0.12)' : 'rgba(59, 130, 246, 0.1)';
+            const privColor = privilege === 'premium' ? '#ca8a04' : '#2563eb';
+            const emailHtml = p.user?.email
+                ? `<div style="font-size: 0.74rem; color: var(--text-secondary);">${escapeHtmlSafe(p.user.email)}</div>`
+                : '';
+
+            return `
+                <tr style="background: ${checked ? 'rgba(239, 68, 68, 0.05)' : '#ffffff'}; cursor: pointer;" onclick="if (event.target.type !== 'checkbox') toggleBulkDeleteParticipant(${id}, !selectedBulkDeleteIds.has(${id}))">
+                    <td style="text-align: center;">
+                        <input type="checkbox"
+                               value="${id}"
+                               ${checked ? 'checked' : ''}
+                               onchange="toggleBulkDeleteParticipant(${id}, this.checked)"
+                               style="width: 16px; height: 16px; cursor: pointer;">
+                    </td>
+                    <td>
+                        <code style="background: rgba(16, 185, 129, 0.1); color: #10b981; padding: 3px 7px; border-radius: 4px; font-weight: 700; font-size: 0.8rem;">
+                            ${escapeHtmlSafe(p.access_code)}
+                        </code>
+                    </td>
+                    <td>
+                        <div style="font-weight: 600; color: var(--text-primary);">${escapeHtmlSafe(p.name)}</div>
+                        ${emailHtml}
+                        <span class="badge" style="font-size: 0.65rem; background: #f1f5f9; color: #475569; margin-top: 3px;">
+                            ${escapeHtmlSafe(roleName.charAt(0).toUpperCase() + roleName.slice(1).replace('_', ' '))}
+                        </span>
+                    </td>
+                    <td style="font-size: 0.84rem;">${escapeHtmlSafe(p.whatsapp || '-')}</td>
+                    <td>
+                        <span class="badge" style="font-size: 0.72rem; background: ${privBg}; color: ${privColor}; font-weight: 600;">
+                            ${escapeHtmlSafe(privilege.charAt(0).toUpperCase() + privilege.slice(1))}
+                        </span>
+                    </td>
+                </tr>
+            `;
+        }).join('');
+
+        if (selectAllCheckbox) {
+            selectAllCheckbox.checked = visibleItems.length > 0 && visibleItems.every(p => selectedBulkDeleteIds.has(Number(p.id)));
+        }
+
+        updateBulkDeleteSelectedCount();
+    }
+
+    function toggleBulkDeleteParticipant(id, isChecked) {
+        const numId = Number(id);
+        if (isChecked) {
+            selectedBulkDeleteIds.add(numId);
+        } else {
+            selectedBulkDeleteIds.delete(numId);
+        }
+        renderBulkDeleteList();
+    }
+
+    function toggleSelectAllBulkDelete(masterCheckbox) {
+        const visibleItems = getFilteredBulkDeleteParticipants();
+        visibleItems.forEach(p => {
+            const id = Number(p.id);
+            if (masterCheckbox.checked) {
+                selectedBulkDeleteIds.add(id);
+            } else {
+                selectedBulkDeleteIds.delete(id);
+            }
+        });
+        renderBulkDeleteList();
+    }
+
+    function clearBulkDeleteSelection() {
+        selectedBulkDeleteIds.clear();
+        renderBulkDeleteList();
+    }
+
+    function updateBulkDeleteSelectedCount() {
+        const count = selectedBulkDeleteIds.size;
+        const countEl = document.getElementById('bulkDeleteSelectedCount');
+        const submitBtn = document.getElementById('submitBulkDeleteBtn');
+
+        if (countEl) {
+            countEl.innerText = `${count} peserta dipilih`;
+        }
+        if (submitBtn) {
+            submitBtn.disabled = count === 0;
+            submitBtn.innerHTML = count > 0
+                ? `<i class="fas fa-trash-alt"></i> Hapus Terpilih (${count})`
+                : `<i class="fas fa-trash-alt"></i> Hapus Terpilih`;
+        }
+    }
+
+    function openBulkDeleteModal() {
+        if (!bulkDeleteModal) return;
+        selectedBulkDeleteIds.clear();
+        if (bulkDeleteSearchInput) bulkDeleteSearchInput.value = '';
+        renderBulkDeleteList();
+        bulkDeleteModal.classList.add('active');
+    }
+
+    function closeBulkDeleteModal() {
+        if (!bulkDeleteModal) return;
+        bulkDeleteModal.classList.remove('active');
+    }
+
+    if (bulkDeleteSearchInput) {
+        bulkDeleteSearchInput.addEventListener('input', renderBulkDeleteList);
+    }
+
+    if (bulkDeleteModal) {
+        bulkDeleteModal.addEventListener('click', function(e) {
+            if (e.target === this) {
+                closeBulkDeleteModal();
+            }
+        });
+    }
+
+    function submitBulkDeleteParticipants(e) {
+        e.preventDefault();
+        const ids = Array.from(selectedBulkDeleteIds);
+        if (ids.length === 0) {
+            showToast('Pilih minimal 1 peserta untuk dihapus.', 'error');
+            return;
+        }
+
+        const confirmMsg = `Yakin ingin menghapus ${ids.length} peserta terpilih dari sesi ujian ini? Data pengerjaan dan hasil ujian peserta tersebut pada sesi ini juga akan terhapus.`;
+
+        customConfirm(confirmMsg, function() {
+            const btn = document.getElementById('submitBulkDeleteBtn');
+            if (btn) {
+                btn.disabled = true;
+                btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Menghapus...';
+            }
+
+            fetch("{{ route('admin.session-participants.bulk-destroy') }}", {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-CSRF-TOKEN': '{{ csrf_token() }}',
+                    'Accept': 'application/json'
+                },
+                body: JSON.stringify({
+                    exam_session_id: {{ (int) $session->id }},
+                    participant_ids: ids
+                })
+            })
+            .then(response => response.json())
+            .then(data => {
+                if (data.status === 'success') {
+                    closeBulkDeleteModal();
+                    showToast(data.message || `${ids.length} peserta berhasil dihapus dari sesi`);
+                    setTimeout(() => location.reload(), 600);
+                } else {
+                    updateBulkDeleteSelectedCount();
+                    showToast(data.message || 'Gagal menghapus peserta terpilih', 'error');
+                }
+            })
+            .catch(err => {
+                console.error(err);
+                updateBulkDeleteSelectedCount();
+                showToast('Terjadi kesalahan sistem saat menghapus peserta', 'error');
+            });
+        });
+    }
 ```
 
 ---
 
-### Task 6: Buat Automated Feature Test `tests/Feature/AdminClassroomRecapExportTest.php`
+### Task 4: Buat Automated Feature Test `tests/Feature/ExamSessionParticipantBulkDeleteTest.php`
 
-Buat file baru `tests/Feature/AdminClassroomRecapExportTest.php` dengan isi lengkap berikut:
+Buat file baru `tests/Feature/ExamSessionParticipantBulkDeleteTest.php` dengan isi lengkap berikut:
 
 ```php
 <?php
 
 namespace Tests\Feature;
 
-use App\Models\Classroom;
-use App\Models\ClassroomAttendance;
-use App\Models\ClassroomSchedule;
+use App\Models\ExamResult;
+use App\Models\ExamSession;
+use App\Models\ExamSessionParticipant;
 use App\Models\User;
-use App\Services\SimpleXlsxBuilder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
 use Tests\TestCase;
 
-class AdminClassroomRecapExportTest extends TestCase
+class ExamSessionParticipantBulkDeleteTest extends TestCase
 {
     use RefreshDatabase;
 
     protected User $superAdmin;
-    protected User $mentorAndi;
-    protected User $mentorBudi;
-    protected User $regularAdmin;
-    protected User $student;
+    protected User $adminSesi;
+    protected User $readOnlyAdmin;
+    protected User $student1;
+    protected User $student2;
+    protected User $student3;
+    protected ExamSession $sessionA;
+    protected ExamSession $sessionB;
 
     protected function setUp(): void
     {
         parent::setUp();
 
         $this->superAdmin = User::factory()->create(['role' => 'superadmin', 'name' => 'Super Admin']);
-        $this->mentorAndi = User::factory()->create(['role' => 'admin_sesi', 'name' => 'Andi Mentor']);
-        $this->mentorBudi = User::factory()->create(['role' => 'admin_sesi', 'name' => 'Budi Mentor']);
-        $this->regularAdmin = User::factory()->create(['role' => 'admin', 'name' => 'Admin Biasa']);
-        $this->student = User::factory()->create(['role' => 'basic', 'name' => 'Siswa Satu']);
+        $this->adminSesi = User::factory()->create(['role' => 'admin_sesi', 'name' => 'Admin Sesi']);
+        $this->readOnlyAdmin = User::factory()->create(['role' => 'admin', 'name' => 'Admin Read Only']);
+        $this->student1 = User::factory()->create(['role' => 'basic', 'name' => 'Siswa Satu']);
+        $this->student2 = User::factory()->create(['role' => 'basic', 'name' => 'Siswa Dua']);
+        $this->student3 = User::factory()->create(['role' => 'basic', 'name' => 'Siswa Tiga']);
+
+        $this->sessionA = ExamSession::create([
+            'name' => 'Sesi Tryout A',
+            'code' => 'SESIA001',
+            'start_date' => now()->toDateString(),
+            'end_date' => now()->addDay()->toDateString(),
+            'start_time' => '08:00:00',
+            'end_time' => '17:00:00',
+            'is_active' => true,
+        ]);
+
+        $this->sessionB = ExamSession::create([
+            'name' => 'Sesi Tryout B',
+            'code' => 'SESIB001',
+            'start_date' => now()->toDateString(),
+            'end_date' => now()->addDay()->toDateString(),
+            'start_time' => '08:00:00',
+            'end_time' => '17:00:00',
+            'is_active' => true,
+        ]);
     }
 
-    public function test_classrooms_index_displays_export_buttons_and_filter_modal(): void
+    public function test_session_detail_page_shows_bulk_delete_button_and_modal_only_for_writable_roles(): void
     {
+        // Superadmin melihat tombol Hapus Massal & modal
         $this->actingAs($this->superAdmin)
-            ->get(route('admin.classrooms.index'))
+            ->get(route('admin.sessions.show', $this->sessionA->id))
             ->assertOk()
-            ->assertSee('Export Excel')
-            ->assertSee('Export CSV')
-            ->assertSee('id="exportAttendanceModal"', false)
-            ->assertSee('id="exportStartDate"', false)
-            ->assertSee('id="exportEndDate"', false)
-            ->assertSee(route('admin.classrooms.attendances.export'), false);
+            ->assertSee('Hapus Massal')
+            ->assertSee('id="bulkDeleteModal"', false)
+            ->assertSee(route('admin.session-participants.bulk-destroy'), false);
+
+        // Role admin (read-only) TIDAK melihat tombol Hapus Massal & modal
+        $this->actingAs($this->readOnlyAdmin)
+            ->get(route('admin.sessions.show', $this->sessionA->id))
+            ->assertOk()
+            ->assertDontSee('openBulkDeleteModal()')
+            ->assertDontSee('id="bulkDeleteModal"', false);
     }
 
-    public function test_only_superadmin_can_access_classroom_recap_export(): void
+    public function test_superadmin_and_admin_sesi_can_bulk_delete_selected_participants_without_deleting_users(): void
     {
-        $params = [
-            'format' => 'xlsx',
-            'start_date' => '2026-12-01',
-            'end_date' => '2026-12-03',
+        $p1 = ExamSessionParticipant::create([
+            'exam_session_id' => $this->sessionA->id,
+            'user_id' => $this->student1->id,
+            'name' => $this->student1->name,
+            'whatsapp' => '0811111111',
+            'access_code' => 'CODE01',
+        ]);
+        $p2 = ExamSessionParticipant::create([
+            'exam_session_id' => $this->sessionA->id,
+            'user_id' => $this->student2->id,
+            'name' => $this->student2->name,
+            'whatsapp' => '0822222222',
+            'access_code' => 'CODE02',
+        ]);
+        $p3 = ExamSessionParticipant::create([
+            'exam_session_id' => $this->sessionA->id,
+            'user_id' => $this->student3->id,
+            'name' => $this->student3->name,
+            'whatsapp' => '0833333333',
+            'access_code' => 'CODE03',
+        ]);
+
+        // Hasil ujian milik p1 (harus ikut terhapus cascade)
+        ExamResult::create([
+            'exam_session_id' => $this->sessionA->id,
+            'participant_id' => $p1->id,
+            'total_correct' => 10,
+            'total_incorrect' => 5,
+            'total_blank' => 0,
+            'score' => 66.7,
+            'irt_score' => 550,
+        ]);
+
+        Cache::put("admin_session_detail_{$this->sessionA->id}", 'cached_value', 60);
+
+        // Superadmin hapus p1 & p2 sekaligus (p3 tetap dipertahankan)
+        $this->actingAs($this->superAdmin)
+            ->postJson(route('admin.session-participants.bulk-destroy'), [
+                'exam_session_id' => $this->sessionA->id,
+                'participant_ids' => [$p1->id, $p2->id, $p1->id], // uji deduplikasi juga
+            ])
+            ->assertOk()
+            ->assertJsonPath('status', 'success')
+            ->assertJsonPath('data.deleted_count', 2);
+
+        $this->assertDatabaseMissing('exam_session_participants', ['id' => $p1->id]);
+        $this->assertDatabaseMissing('exam_session_participants', ['id' => $p2->id]);
+        $this->assertDatabaseHas('exam_session_participants', ['id' => $p3->id]);
+        $this->assertDatabaseMissing('exam_results', ['participant_id' => $p1->id]);
+
+        // Akun users TIDAK boleh ikut terhapus
+        $this->assertDatabaseHas('users', ['id' => $this->student1->id]);
+        $this->assertDatabaseHas('users', ['id' => $this->student2->id]);
+
+        // Cache detail sesi harus sudah dibersihkan
+        $this->assertFalse(Cache::has("admin_session_detail_{$this->sessionA->id}"));
+
+        // Admin Sesi juga dapat menghapus p3
+        $this->actingAs($this->adminSesi)
+            ->postJson(route('admin.session-participants.bulk-destroy'), [
+                'exam_session_id' => $this->sessionA->id,
+                'participant_ids' => [$p3->id],
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.deleted_count', 1);
+
+        $this->assertDatabaseMissing('exam_session_participants', ['id' => $p3->id]);
+    }
+
+    public function test_authorization_blocks_guest_basic_and_read_only_admin(): void
+    {
+        $p1 = ExamSessionParticipant::create([
+            'exam_session_id' => $this->sessionA->id,
+            'user_id' => $this->student1->id,
+            'name' => $this->student1->name,
+            'whatsapp' => '0811111111',
+            'access_code' => 'AUTH01',
+        ]);
+
+        $payload = [
+            'exam_session_id' => $this->sessionA->id,
+            'participant_ids' => [$p1->id],
         ];
 
-        $this->get(route('admin.classrooms.attendances.export', $params))
+        // Guest -> redirect login
+        $this->post(route('admin.session-participants.bulk-destroy'), $payload)
             ->assertRedirect(route('login'));
 
-        foreach ([$this->student, $this->mentorAndi, $this->regularAdmin] as $user) {
-            $this->actingAs($user)
-                ->get(route('admin.classrooms.attendances.export', $params))
-                ->assertForbidden();
-        }
+        // Basic -> 403
+        $this->actingAs($this->student1)
+            ->postJson(route('admin.session-participants.bulk-destroy'), $payload)
+            ->assertForbidden();
+
+        // Read-only admin -> 403
+        $this->actingAs($this->readOnlyAdmin)
+            ->postJson(route('admin.session-participants.bulk-destroy'), $payload)
+            ->assertForbidden();
+
+        $this->assertDatabaseHas('exam_session_participants', ['id' => $p1->id]);
     }
 
-    public function test_export_validates_required_dates_range_and_format(): void
+    public function test_validation_rejects_empty_ids_and_cross_session_participants(): void
     {
-        // Tanpa start_date & end_date -> gagal validasi
+        $pInSessionA = ExamSessionParticipant::create([
+            'exam_session_id' => $this->sessionA->id,
+            'user_id' => $this->student1->id,
+            'name' => $this->student1->name,
+            'whatsapp' => '0811111111',
+            'access_code' => 'SECA01',
+        ]);
+
+        $pInSessionB = ExamSessionParticipant::create([
+            'exam_session_id' => $this->sessionB->id,
+            'user_id' => $this->student2->id,
+            'name' => $this->student2->name,
+            'whatsapp' => '0822222222',
+            'access_code' => 'SECB01',
+        ]);
+
+        // 1. Array kosong -> 422
         $this->actingAs($this->superAdmin)
-            ->get(route('admin.classrooms.attendances.export', ['format' => 'xlsx']))
-            ->assertSessionHasErrors(['start_date', 'end_date']);
+            ->postJson(route('admin.session-participants.bulk-destroy'), [
+                'exam_session_id' => $this->sessionA->id,
+                'participant_ids' => [],
+            ])
+            ->assertStatus(422);
 
-        // end_date < start_date -> gagal validasi
+        // 2. ID peserta milik session B dikirim ke session A (Cross-session / IDOR) -> 422 & tidak ada yang terhapus
         $this->actingAs($this->superAdmin)
-            ->get(route('admin.classrooms.attendances.export', [
-                'format' => 'xlsx',
-                'start_date' => '2026-12-10',
-                'end_date' => '2026-12-05',
-            ]))
-            ->assertSessionHasErrors('end_date');
+            ->postJson(route('admin.session-participants.bulk-destroy'), [
+                'exam_session_id' => $this->sessionA->id,
+                'participant_ids' => [$pInSessionA->id, $pInSessionB->id],
+            ])
+            ->assertStatus(422);
 
-        // Format tidak valid -> gagal validasi
-        $this->actingAs($this->superAdmin)
-            ->get(route('admin.classrooms.attendances.export', [
-                'format' => 'pdf',
-                'start_date' => '2026-12-01',
-                'end_date' => '2026-12-05',
-            ]))
-            ->assertSessionHasErrors('format');
-
-        // Rentang lebih dari 366 hari -> gagal validasi
-        $this->actingAs($this->superAdmin)
-            ->get(route('admin.classrooms.attendances.export', [
-                'format' => 'csv',
-                'start_date' => '2025-01-01',
-                'end_date' => '2026-12-31',
-            ]))
-            ->assertSessionHasErrors('end_date');
-    }
-
-    public function test_export_xlsx_builds_matrix_with_comma_join_green_yellow_colors_and_total_row(): void
-    {
-        $classMath = Classroom::create(['name' => 'Kelas Matematika', 'is_active' => true]);
-        $classPhysics = Classroom::create(['name' => 'Kelas Fisika', 'is_active' => true]);
-        $classChem = Classroom::create(['name' => 'Kelas Kimia', 'is_active' => true]);
-
-        $schedMath = ClassroomSchedule::create(['classroom_id' => $classMath->id, 'mentor_id' => $this->mentorAndi->id]);
-        $schedPhysics = ClassroomSchedule::create(['classroom_id' => $classPhysics->id, 'mentor_id' => $this->mentorAndi->id]);
-        $schedChem = ClassroomSchedule::create(['classroom_id' => $classChem->id, 'mentor_id' => $this->mentorBudi->id]);
-
-        // 2026-12-01 (Selasa):
-        // - Andi: 2 kelas (Matematika & Fisika), KEDUANYA sudah presensi -> teks dipisah ", " & warna HIJAU
-        // - Budi: 1 kelas (Kimia), BELUM presensi -> warna KUNING
-        ClassroomAttendance::create([
-            'schedule_id' => $schedMath->id,
-            'classroom_id' => $classMath->id,
-            'mentor_id' => $this->mentorAndi->id,
-            'meeting_date' => '2026-12-01',
-            'submitted_at' => '2026-12-01 19:30:00',
-        ]);
-        ClassroomAttendance::create([
-            'schedule_id' => $schedPhysics->id,
-            'classroom_id' => $classPhysics->id,
-            'mentor_id' => $this->mentorAndi->id,
-            'meeting_date' => '2026-12-01',
-            'submitted_at' => '2026-12-01 20:45:00',
-        ]);
-        ClassroomAttendance::create([
-            'schedule_id' => $schedChem->id,
-            'classroom_id' => $classChem->id,
-            'mentor_id' => $this->mentorBudi->id,
-            'meeting_date' => '2026-12-01',
-            'submitted_at' => null,
-        ]);
-
-        // 2026-12-02 (Rabu):
-        // - Andi: 2 kelas campuran (1 sudah presensi, 1 belum presensi) -> warna KUNING, total +1
-        // - Budi: kosong -> warna DEFAULT (putih)
-        ClassroomAttendance::create([
-            'schedule_id' => $schedMath->id,
-            'classroom_id' => $classMath->id,
-            'mentor_id' => $this->mentorAndi->id,
-            'meeting_date' => '2026-12-02',
-            'submitted_at' => '2026-12-02 19:15:00',
-        ]);
-        ClassroomAttendance::create([
-            'schedule_id' => $schedPhysics->id,
-            'classroom_id' => $classPhysics->id,
-            'mentor_id' => $this->mentorAndi->id,
-            'meeting_date' => '2026-12-02',
-            'submitted_at' => null,
-        ]);
-
-        // 2026-12-03 (Kamis):
-        // - Budi: 1 kelas sudah presensi -> warna HIJAU, total +1
-        ClassroomAttendance::create([
-            'schedule_id' => $schedChem->id,
-            'classroom_id' => $classChem->id,
-            'mentor_id' => $this->mentorBudi->id,
-            'meeting_date' => '2026-12-03',
-            'submitted_at' => '2026-12-03 18:00:00',
-        ]);
-
-        // Data di luar rentang filter (2026-12-05) -> TIDAK boleh masuk
-        ClassroomAttendance::create([
-            'schedule_id' => $schedMath->id,
-            'classroom_id' => $classMath->id,
-            'mentor_id' => $this->mentorAndi->id,
-            'meeting_date' => '2026-12-05',
-            'submitted_at' => '2026-12-05 19:00:00',
-        ]);
-
-        $response = $this->actingAs($this->superAdmin)
-            ->get(route('admin.classrooms.attendances.export', [
-                'format' => 'xlsx',
-                'start_date' => '2026-12-01',
-                'end_date' => '2026-12-03',
-            ]));
-
-        $response->assertOk();
-        $this->assertStringContainsString(
-            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-            (string) $response->headers->get('Content-Type')
-        );
-        $this->assertStringContainsString(
-            'Rekap_Presensi_Classroom_2026-12-01_sd_2026-12-03_',
-            (string) $response->headers->get('Content-Disposition')
-        );
-
-        $binary = $response->getContent();
-        $stylesXml = $this->extractZipEntry($binary, 'xl/styles.xml');
-        $this->assertNotNull($stylesXml);
-        $this->assertStringContainsString('FFBBF7D0', $stylesXml); // Warna Hijau
-        $this->assertStringContainsString('FFFEF08A', $stylesXml); // Warna Kuning
-
-        [$rows, $merges] = $this->extractXlsxCellsAndMerges($binary);
-
-        // Total baris: 2 header + 3 tanggal (1..3 Des) + 1 total = 6 baris
-        $this->assertCount(6, $rows);
-        $this->assertSame(['A1:A2', 'B1:B2', 'C1:D1', 'A6:B6'], $merges);
-
-        // Row 1 & Row 2: Header
-        $this->assertSame('Hari', $rows[0][0]['value']);
-        $this->assertSame('Tanggal', $rows[0][1]['value']);
-        $this->assertSame('Nama Mentor', $rows[0][2]['value']);
-        $this->assertSame('Andi Mentor', $rows[1][2]['value']);
-        $this->assertSame('Budi Mentor', $rows[1][3]['value']);
-
-        // Row 3: 2026-12-01 (Selasa)
-        $this->assertSame('Selasa', $rows[2][0]['value']);
-        $this->assertSame('2026-12-01', $rows[2][1]['value']);
-        $this->assertSame('Kelas Matematika, Kelas Fisika', $rows[2][2]['value']);
-        $this->assertSame(SimpleXlsxBuilder::STYLE_SUBMITTED_GREEN, $rows[2][2]['style']);
-        $this->assertSame('Kelas Kimia', $rows[2][3]['value']);
-        $this->assertSame(SimpleXlsxBuilder::STYLE_PENDING_YELLOW, $rows[2][3]['style']);
-
-        // Row 4: 2026-12-02 (Rabu) - Andi campuran (kuning), Budi kosong (default)
-        $this->assertSame('Rabu', $rows[3][0]['value']);
-        $this->assertSame('2026-12-02', $rows[3][1]['value']);
-        $this->assertSame('Kelas Matematika, Kelas Fisika', $rows[3][2]['value']);
-        $this->assertSame(SimpleXlsxBuilder::STYLE_PENDING_YELLOW, $rows[3][2]['style']);
-        $this->assertSame('', $rows[3][3]['value']);
-        $this->assertSame(SimpleXlsxBuilder::STYLE_DEFAULT, $rows[3][3]['style']);
-
-        // Row 5: 2026-12-03 (Kamis) - Budi submitted (hijau)
-        $this->assertSame('Kamis', $rows[4][0]['value']);
-        $this->assertSame('2026-12-03', $rows[4][1]['value']);
-        $this->assertSame('', $rows[4][2]['value']);
-        $this->assertSame('Kelas Kimia', $rows[4][3]['value']);
-        $this->assertSame(SimpleXlsxBuilder::STYLE_SUBMITTED_GREEN, $rows[4][3]['style']);
-
-        // Row 6 (paling bawah): TOTAL PERTEMUAN -> Andi = 3 (2 di tgl 1 + 1 di tgl 2), Budi = 1 (di tgl 3)
-        $this->assertSame('TOTAL PERTEMUAN', $rows[5][0]['value']);
-        $this->assertSame('3', $rows[5][2]['value']);
-        $this->assertSame('1', $rows[5][3]['value']);
-        $this->assertSame(SimpleXlsxBuilder::STYLE_TOTAL, $rows[5][0]['style']);
-        $this->assertSame(SimpleXlsxBuilder::STYLE_TOTAL, $rows[5][2]['style']);
-    }
-
-    public function test_export_csv_builds_matching_matrix_and_total_row(): void
-    {
-        $classMath = Classroom::create(['name' => 'Kelas Matematika', 'is_active' => true]);
-        $classPhysics = Classroom::create(['name' => 'Kelas Fisika', 'is_active' => true]);
-
-        $schedMath = ClassroomSchedule::create(['classroom_id' => $classMath->id, 'mentor_id' => $this->mentorAndi->id]);
-        $schedPhysics = ClassroomSchedule::create(['classroom_id' => $classPhysics->id, 'mentor_id' => $this->mentorAndi->id]);
-
-        ClassroomAttendance::create([
-            'schedule_id' => $schedMath->id,
-            'classroom_id' => $classMath->id,
-            'mentor_id' => $this->mentorAndi->id,
-            'meeting_date' => '2026-12-01',
-            'submitted_at' => '2026-12-01 19:00:00',
-        ]);
-        ClassroomAttendance::create([
-            'schedule_id' => $schedPhysics->id,
-            'classroom_id' => $classPhysics->id,
-            'mentor_id' => $this->mentorAndi->id,
-            'meeting_date' => '2026-12-01',
-            'submitted_at' => '2026-12-01 20:00:00',
-        ]);
-
-        $response = $this->actingAs($this->superAdmin)
-            ->get(route('admin.classrooms.attendances.export', [
-                'format' => 'csv',
-                'start_date' => '2026-12-01',
-                'end_date' => '2026-12-02',
-            ]));
-
-        $response->assertOk();
-        $this->assertStringContainsString('text/csv', (string) $response->headers->get('Content-Type'));
-
-        $content = $response->streamedContent();
-        $this->assertStringStartsWith("\xEF\xBB\xBF", $content);
-
-        $rows = $this->parseCsv($content);
-
-        // 1 header + 2 tanggal + 1 TOTAL PERTEMUAN = 4 baris
-        $this->assertCount(4, $rows);
-        $this->assertSame(['Hari', 'Tanggal', 'Andi Mentor', 'Budi Mentor'], $rows[0]);
-        $this->assertSame(['Selasa', '2026-12-01', 'Kelas Matematika, Kelas Fisika', ''], $rows[1]);
-        $this->assertSame(['Rabu', '2026-12-02', '', ''], $rows[2]);
-        $this->assertSame(['TOTAL PERTEMUAN', '', '2', '0'], $rows[3]);
-    }
-
-    /**
-     * @return array<int, array<int, string>>
-     */
-    private function parseCsv(string $csvContent): array
-    {
-        $clean = preg_replace('/^\xEF\xBB\xBF/', '', $csvContent) ?? $csvContent;
-        $stream = fopen('php://memory', 'r+');
-        fwrite($stream, $clean);
-        rewind($stream);
-
-        $rows = [];
-        while (($row = fgetcsv($stream)) !== false) {
-            $rows[] = $row;
-        }
-        fclose($stream);
-
-        return $rows;
-    }
-
-    /**
-     * @return array{0: array<int, array<int, array{value: string, style: int}>>, 1: array<int, string>}
-     */
-    private function extractXlsxCellsAndMerges(string $zipBinary): array
-    {
-        $sheetXml = $this->extractZipEntry($zipBinary, 'xl/worksheets/sheet1.xml');
-        $this->assertNotNull($sheetXml);
-
-        $xml = simplexml_load_string($sheetXml);
-        $this->assertNotFalse($xml);
-
-        $rows = [];
-        foreach ($xml->sheetData->row as $rowNode) {
-            $rowCells = [];
-            foreach ($rowNode->c as $cellNode) {
-                $val = isset($cellNode->is->t)
-                    ? (string) $cellNode->is->t
-                    : (string) $cellNode->v;
-                $rowCells[] = [
-                    'value' => $val,
-                    'style' => (int) ($cellNode['s'] ?? 0),
-                ];
-            }
-            $rows[] = $rowCells;
-        }
-
-        $merges = [];
-        if (isset($xml->mergeCells->mergeCell)) {
-            foreach ($xml->mergeCells->mergeCell as $mergeNode) {
-                $merges[] = (string) $mergeNode['ref'];
-            }
-        }
-
-        return [$rows, $merges];
-    }
-
-    private function extractZipEntry(string $zipBinary, string $targetName): ?string
-    {
-        $pos = 0;
-        $len = strlen($zipBinary);
-
-        while ($pos + 30 <= $len && substr($zipBinary, $pos, 4) === "PK\x03\x04") {
-            $hdr = unpack(
-                'vver/vflag/vmethod/vmtime/vmdate/Vcrc/Vcsize/Vusize/vnamelen/vextralen',
-                substr($zipBinary, $pos + 4, 26)
-            );
-            $name = substr($zipBinary, $pos + 30, $hdr['namelen']);
-            $dataStart = $pos + 30 + $hdr['namelen'] + $hdr['extralen'];
-            $raw = substr($zipBinary, $dataStart, $hdr['csize']);
-
-            if ($name === $targetName) {
-                return $hdr['method'] === 8 ? gzinflate($raw) : $raw;
-            }
-
-            $pos = $dataStart + $hdr['csize'];
-        }
-
-        return null;
+        $this->assertDatabaseHas('exam_session_participants', ['id' => $pInSessionA->id]);
+        $this->assertDatabaseHas('exam_session_participants', ['id' => $pInSessionB->id]);
     }
 }
 ```
@@ -1287,61 +814,51 @@ class AdminClassroomRecapExportTest extends TestCase
 ## 5. Checkpoint Final & Verifikasi Manual (QA Acceptance Criteria)
 
 ### 5.1. Automated Verification
-Jalankan test baru bersama test export & classroom eksisting:
+Jalankan feature test baru bersama test sesi ujian eksisting:
 
 ```bash
 php artisan test \
-  tests/Feature/AdminClassroomRecapExportTest.php \
-  tests/Feature/AdminMentorAttendanceExportTest.php \
-  tests/Feature/ClassroomModuleTest.php \
-  tests/Feature/AdminClassroomTodaySchedulesTest.php
+  tests/Feature/ExamSessionParticipantBulkDeleteTest.php \
+  tests/Feature/ExamSessionIrtConfigurationTest.php \
+  tests/Feature/ExamSessionScoreDisplayTest.php \
+  tests/Feature/ExamSessionQuestionLockTest.php
 ```
 
 Target: **0 failed, 0 errors**.
 
-### 5.2. Verifikasi Manual di Browser & Aplikasi Spreadsheet
+### 5.2. Verifikasi Manual di Browser
 Jalankan server lokal (`php artisan serve`), login sebagai **Superadmin**, lalu uji checklist berikut:
 
-- [ ] **Tombol & Modal di `/admin/classrooms`:**
-  1. Buka `http://localhost:8000/admin/classrooms`.
-  2. Pastikan muncul tombol **Export Excel** dan **Export CSV** di sebelah tombol **Lihat Jadwal**.
-  3. Klik **Export Excel** $\rightarrow$ modal terbuka dengan judul *Export Rekap Presensi (Excel)*, legenda warna hijau/kuning tampil, serta Tanggal Mulai & Tanggal Akhir terisi default bulan berjalan.
-  4. Klik **Export CSV** $\rightarrow$ modal terbuka dengan judul *Export Rekap Presensi (CSV)* dan tombol *Download CSV*.
-- [ ] **Validasi Modal:**
-  1. Set Tanggal Akhir lebih kecil dari Tanggal Mulai $\rightarrow$ muncul toast error dan tidak men-download.
-- [ ] **Verifikasi File Excel (`.xlsx`):**
-  1. Pilih rentang tanggal yang memiliki data presensi *Sudah Absen*, *Belum Absen*, dan mentor yang punya >1 classroom dalam 1 hari $\rightarrow$ klik **Download Excel**.
-  2. Buka file `.xlsx` di **Microsoft Excel / Google Sheets / LibreOffice Calc** $\rightarrow$ pastikan terbuka **tanpa peringatan file rusak**.
-  3. Pastikan baris header `Hari` & `Tanggal` ter-merge vertikal (`A1:A2`, `B1:B2`) dan `Nama Mentor` ter-merge horizontal lintas kolom mentor.
-  4. Pastikan tanggal berurut ke bawah sesuai filter dan nama mentor berjajar ke samping.
-  5. Pastikan sel dengan >1 classroom dalam 1 hari terpisah dengan koma (`, `).
-  6. Pastikan sel **Sudah Presensi** berwarna **Hijau** dan sel **Ada Jadwal Belum Presensi** berwarna **Kuning**.
-  7. Pastikan baris paling bawah sendiri menampilkan **`TOTAL PERTEMUAN`** dengan angka yang sesuai untuk tiap mentor.
-- [ ] **Verifikasi File CSV (`.csv`):**
-  1. Ulangi dengan **Export CSV**, buka file `.csv`, pastikan kolom dan baris `TOTAL PERTEMUAN` cocok dengan file Excel.
+- [ ] **Tombol & Modal Bulk Delete:**
+  1. Buka `http://localhost:8000/admin/sessions/1`.
+  2. Pada section **Daftar Peserta**, pastikan tombol merah **Hapus Massal** tampil di samping **Buat Peserta Baru** dan **Tambah Peserta**.
+  3. Klik **Hapus Massal** $\rightarrow$ modal terbuka menampilkan seluruh peserta terdaftar di sesi tersebut, tombol **Hapus Terpilih** awalnya `disabled`.
+- [ ] **Pencarian & Pilihan Persisten:**
+  1. Cari peserta pertama via kolom pencarian di modal $\rightarrow$ centang peserta tersebut (`1 peserta dipilih`).
+  2. Ubah kata kunci pencarian ke peserta kedua $\rightarrow$ centang peserta kedua (`2 peserta dipilih`, peserta pertama tetap terpilih).
+  3. Uji checkbox **Pilih Semua yang Tampil** dan tombol **Reset Pilihan**.
+- [ ] **Konfirmasi & Penghapusan:**
+  1. Pilih 2 peserta lalu klik **Hapus Terpilih (2)** $\rightarrow$ muncul dialog konfirmasi `customConfirm`.
+  2. Klik konfirmasi $\rightarrow$ muncul toast *"2 peserta berhasil dihapus dari sesi"*, halaman reload, kedua peserta hilang dari **Daftar Peserta**, namun akun mereka tetap ada di menu **Peserta** (`/admin/participants`) dan bisa ditambahkan kembali lewat **Tambah Peserta**.
+- [ ] **Role Read-Only (`admin`):**
+  1. Login sebagai user dengan role `admin` $\rightarrow$ buka `/admin/sessions/1` $\rightarrow$ tombol **Hapus Massal** tidak tampil dan tidak ada error di browser Console.
 
 ---
 
 ## 6. Risiko & Jebakan Umum (Agar Tidak Terjadi Bug)
 
-1. **Merusak Style Index `0` dan `1` di `SimpleXlsxBuilder::stylesXml()`:**
-   - *Jebakan:* Mengubah urutan `cellXfs` index `0` atau `1` akan merusak format export lama di `MentorAttendanceExportService` (`/admin/participants/{id}/attendances/export`).
-   - *Solusi:* Wajib mempertahankan `s="0"` & `s="1"` persis seperti semula, lalu tambahkan style baru di index `2..6`.
-2. **Merge Cell Tunggal `C1:C1` Saat Hanya Ada 1 Mentor:**
-   - *Jebakan:* Jika di database hanya ada 1 mentor (`admin_sesi`), menambahkan `<mergeCell ref="C1:C1"/>` membuat Microsoft Excel memunculkan dialog *"We found a problem with some content"* saat file dibuka.
-   - *Solusi:* Hanya tambahkan merge `'C1:'.$lastColLetter.'1'` jika `$mentorCount > 1`.
-3. **Salah Urutan Tag XML di `<worksheet>`:**
-   - *Jebakan:* Menaruh `<mergeCells>` sebelum `<sheetData>` melanggar schema OOXML dan ditolak Excel.
-   - *Solusi:* Urutan wajib: `<cols>` $\rightarrow$ `<sheetData>` $\rightarrow$ `<mergeCells>`.
-4. **Menggunakan `whereBetween('meeting_date', [$start, $end])`:**
-   - *Jebakan:* Di SQLite (saat PHPUnit test), kolom `date` tersimpan sebagai `'2026-12-01 00:00:00'` sehingga `whereBetween` dengan string `'2026-12-01'` bisa gagal mencocokkan batas tanggal akhir.
-   - *Solusi:* Selalu gunakan `whereDate('meeting_date', '>=', $startDate)->whereDate('meeting_date', '<=', $endDate)`.
-5. **Mendaftarkan Route Export Setelah `/admin/classrooms/{id}`:**
-   - *Jebakan:* Risiko konflik route wildcard `{id}`.
-   - *Solusi:* Letakkan `GET /admin/classrooms/attendances/export` tepat di bawah `today-schedules` (sebelum `/admin/classrooms/{id}`).
-6. **Mengandalkan `Carbon::translatedFormat('l')` Tanpa Mengatur Locale:**
-   - *Jebakan:* Di server Docker/Linux dengan locale default `en`, hari keluar sebagai `Monday`, `Tuesday` bukannya `Senin`, `Selasa`.
-   - *Solusi:* Gunakan array konstanta `DAY_NAMES` berdasarkan `$date->dayOfWeek`.
-7. **Lupa Escape Karakter XML (`&`, `<`, `>`) pada Nama Classroom/Mentor:**
-   - *Jebakan:* Nama classroom seperti `"Matematika & Fisika"` akan membuat XML `.xlsx` corrupt jika tidak di-escape.
-   - *Solusi:* `SimpleXlsxBuilder::styledWorksheetXml()` wajib memanggil `$this->escapeXml(...)` pada setiap sel teks.
+1. **Menghapus Akun di Tabel `users` Alih-alih `exam_session_participants`:**
+   - *Jebakan:* Menghapus `User::whereIn(...)` akan menghapus akun siswa secara permanen dari seluruh sistem dan sesi ujian lain!
+   - *Solusi:* Hapus **hanya** dari `ExamSessionParticipant::where('exam_session_id', ...)->whereIn('id', ...)->delete()`.
+2. **Celah Keamanan Cross-Session (IDOR):**
+   - *Jebakan:* Hanya memvalidasi `exists:exam_session_participants,id` tanpa memfilter `exam_session_id`. Akibatnya peserta dari sesi ujian lain bisa ikut terhapus jika payload dimodifikasi.
+   - *Solusi:* Wajib pakai `Rule::exists('exam_session_participants', 'id')->where(fn ($q) => $q->where('exam_session_id', (int) $sessionId))` dan `where('exam_session_id', $validatedSessionId)` pada query delete.
+3. **Hilangnya Pilihan Checkbox Saat Menggunakan Search di Modal:**
+   - *Jebakan:* Merender ulang `<tbody>` saat mengetik di search box tanpa menyimpan ID terpilih ke `Set`, membuat centang sebelumnya hilang setiap kali kata kunci berubah.
+   - *Solusi:* Simpan ID terpilih di `const selectedBulkDeleteIds = new Set()`.
+4. **JavaScript Error Saat Role `admin` Membuka Halaman:**
+   - *Jebakan:* Memanggil `document.getElementById('bulkDeleteSearchInput').addEventListener(...)` tanpa mengecek apakah elemen tersebut ada (karena modal dibungkus `@if(auth()->user()->role !== 'admin')`).
+   - *Solusi:* Selalu bungkus dengan `if (bulkDeleteSearchInput) { ... }` dan `if (bulkDeleteModal) { ... }`.
+5. **Lupa Invalidate Cache `admin_session_detail_{id}`:**
+   - *Jebakan:* Data lama masih terbaca dari cache.
+   - *Solusi:* Panggil `Cache::forget("admin_session_detail_{$validatedSessionId}")` setelah `$deletedCount > 0`.
