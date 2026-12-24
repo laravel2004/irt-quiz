@@ -43,7 +43,14 @@
 
 <!-- Card 1: Form Master Jadwal -->
 <div class="glass animate-fade-in" style="padding: 28px; margin-bottom: 24px;">
-    <h3 style="font-family: 'Outfit', sans-serif; margin-bottom: 4px;">Master Jadwal — {{ $classroom->name }}</h3>
+    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 4px;">
+        <h3 style="font-family: 'Outfit', sans-serif; margin: 0;">Master Jadwal — {{ $classroom->name }}</h3>
+        @if($classroom->total_meetings !== null)
+            <span class="badge" style="padding: 6px 12px; font-weight: 600; {{ $classroom->total_meetings > 0 ? 'background: rgba(13, 148, 136, 0.12); color: #0f766e;' : 'background: rgba(239, 68, 68, 0.12); color: #dc2626;' }}">
+                <i class="fas fa-calendar-alt" style="margin-right: 5px;"></i>Sisa Kuota: {{ number_format($classroom->total_meetings) }} Pertemuan
+            </span>
+        @endif
+    </div>
     <p style="color: var(--text-secondary); font-size: 0.9rem; margin-bottom: 24px;">
         Sistem akan men-generate transaksi absensi otomatis setiap hari pukul <strong>00:00 WIB</strong> hanya untuk hari yang dicentang aktif.
     </p>
@@ -67,6 +74,42 @@
                     <i class="fas fa-info-circle"></i> Belum ada mentor yang terdaftar pada classroom ini. Tambahkan mentor terlebih dahulu di halaman Detail Classroom.
                 </small>
             @endif
+        </div>
+
+        <div class="form-group">
+            <label style="margin-bottom: 8px; display: block;">
+                Jam Pertemuan (WIB) <span style="font-size: 0.78rem; color: var(--text-secondary);">(Opsional)</span>
+            </label>
+            <div class="schedule-time-grid" style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px;">
+                <div>
+                    <label for="scheduleStartTime" style="font-size: 0.84rem; color: var(--text-secondary); margin-bottom: 4px;">Jam Mulai</label>
+                    <input type="time"
+                           id="scheduleStartTime"
+                           name="start_time"
+                           class="form-input"
+                           value="{{ old('start_time', $schedule?->formattedStartTime() ?? '') }}"
+                           style="margin-bottom: 0;">
+                    @error('start_time')
+                        <small style="color: #ef4444; display: block; margin-top: 4px;">{{ $message }}</small>
+                    @enderror
+                </div>
+                <div>
+                    <label for="scheduleEndTime" style="font-size: 0.84rem; color: var(--text-secondary); margin-bottom: 4px;">Jam Selesai</label>
+                    <input type="time"
+                           id="scheduleEndTime"
+                           name="end_time"
+                           class="form-input"
+                           value="{{ old('end_time', $schedule?->formattedEndTime() ?? '') }}"
+                           style="margin-bottom: 0;">
+                    @error('end_time')
+                        <small style="color: #ef4444; display: block; margin-top: 4px;">{{ $message }}</small>
+                    @enderror
+                </div>
+            </div>
+            <small style="color: var(--text-secondary); display: block; margin-top: 6px; font-size: 0.8rem;">
+                <i class="fas fa-clock" style="margin-right: 4px;"></i>
+                Perubahan jam di halaman ini otomatis tersinkronisasi dengan form Edit Classroom.
+            </small>
         </div>
 
         <div class="form-group">
@@ -131,6 +174,11 @@
                 <tr>
                     <td style="font-weight: 600; white-space: nowrap;">
                         {{ $attendance->meeting_date->translatedFormat('l, d M Y') }}
+                        @if($attendance->effectiveTimeRange())
+                            <div style="font-size: 0.78rem; color: #0f766e; font-weight: 600; margin-top: 3px;">
+                                <i class="fas fa-clock" style="margin-right: 4px;"></i>{{ $attendance->effectiveTimeRange() }}
+                            </div>
+                        @endif
                     </td>
                     <td>
                         <div style="font-weight: 600;">{{ $attendance->mentor->name ?? '-' }}</div>
@@ -233,6 +281,11 @@
     .classroom-pagination .page-item.disabled .page-link { opacity: 0.4 !important; cursor: not-allowed !important; }
     .classroom-pagination nav > div:first-child { display: none !important; }
     .classroom-pagination nav > div:last-child { display: flex !important; justify-content: center !important; width: 100% !important; }
+    @media (max-width: 640px) {
+        .schedule-time-grid {
+            grid-template-columns: 1fr !important;
+        }
+    }
 </style>
 @endsection
 

@@ -100,6 +100,11 @@
                             @if(! $attendance->classroom->is_active)
                                 <span class="badge" style="background: rgba(239, 68, 68, 0.12); color: #dc2626; font-size: 0.72rem; margin-left: 6px;">Nonaktif</span>
                             @endif
+                            @if($attendance->effectiveTimeRange())
+                                <div style="font-size: 0.78rem; color: #0f766e; font-weight: 600; margin-top: 4px;">
+                                    <i class="fas fa-clock" style="margin-right: 4px;"></i>{{ $attendance->effectiveTimeRange() }}
+                                </div>
+                            @endif
                         @else
                             <span style="color: var(--text-secondary);">-</span>
                         @endif
@@ -228,6 +233,25 @@
             </div>
 
             <div class="form-group">
+                <label style="margin-bottom: 8px; display: block;">
+                    Jam Pertemuan (WIB) <span style="font-size: 0.78rem; color: var(--text-secondary);">(Opsional)</span>
+                </label>
+                <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px;">
+                    <div>
+                        <label for="editStartTime" style="font-size: 0.82rem; color: var(--text-secondary); margin-bottom: 4px;">Jam Mulai</label>
+                        <input type="time" id="editStartTime" name="start_time" class="form-input" style="margin-bottom: 0;">
+                    </div>
+                    <div>
+                        <label for="editEndTime" style="font-size: 0.82rem; color: var(--text-secondary); margin-bottom: 4px;">Jam Selesai</label>
+                        <input type="time" id="editEndTime" name="end_time" class="form-input" style="margin-bottom: 0;">
+                    </div>
+                </div>
+                <small style="color: var(--text-secondary); display: block; margin-top: 4px;">
+                    Default mengikuti jam classroom. Perubahan jam di sini hanya berlaku untuk transaksi pertemuan ini (tidak mengubah master jadwal classroom).
+                </small>
+            </div>
+
+            <div class="form-group">
                 <label for="editMentorId">Mentor Bertugas</label>
                 <select id="editMentorId" name="mentor_id" class="form-input">
                     <option value="">-- Belum ditentukan --</option>
@@ -267,6 +291,8 @@
             'classroom_name' => $item->classroom->name ?? '-',
             'mentor_id' => $item->mentor_id,
             'meeting_date' => $item->meeting_date->format('Y-m-d'),
+            'start_time' => $item->effectiveStartTime(),
+            'end_time' => $item->effectiveEndTime(),
             'is_submitted' => $item->isSubmitted(),
             'mentors' => $mentors,
             'update_url' => route('admin.classrooms.attendances.update-pending', [$item->classroom_id, $item->id]),
@@ -307,6 +333,8 @@
         document.getElementById('editAttendanceId').value = item.id;
         document.getElementById('editModalClassroomName').innerText = item.classroom_name;
         document.getElementById('editMeetingDate').value = item.meeting_date;
+        document.getElementById('editStartTime').value = item.start_time || '';
+        document.getElementById('editEndTime').value = item.end_time || '';
 
         const mentorSelect = document.getElementById('editMentorId');
         mentorSelect.innerHTML = '<option value="">-- Belum ditentukan --</option>';
@@ -344,7 +372,9 @@
         const mentorVal = document.getElementById('editMentorId').value;
         const payload = {
             mentor_id: mentorVal === '' ? null : Number(mentorVal),
-            meeting_date: document.getElementById('editMeetingDate').value
+            meeting_date: document.getElementById('editMeetingDate').value,
+            start_time: document.getElementById('editStartTime').value || null,
+            end_time: document.getElementById('editEndTime').value || null
         };
 
         fetch(item.update_url, {

@@ -38,6 +38,16 @@
                 <span class="badge" style="background: rgba(59, 130, 246, 0.1); color: #2563eb; padding: 5px 12px; font-weight: 600;">
                     <i class="fas fa-user-graduate" style="margin-right: 5px;"></i>{{ number_format($totalStudentsCount) }} Siswa
                 </span>
+                @if($classroom->total_meetings !== null)
+                    <span class="badge" style="padding: 5px 12px; font-weight: 600; {{ $classroom->total_meetings > 0 ? 'background: rgba(13, 148, 136, 0.12); color: #0f766e;' : 'background: rgba(239, 68, 68, 0.12); color: #dc2626;' }}">
+                        <i class="fas fa-calendar-alt" style="margin-right: 5px;"></i>{{ number_format($classroom->total_meetings) }} Pertemuan
+                    </span>
+                @endif
+                @if($classroom->schedule?->formattedTimeRange())
+                    <span class="badge" style="background: rgba(13, 148, 136, 0.1); color: #0f766e; padding: 5px 12px; font-weight: 600;">
+                        <i class="fas fa-clock" style="margin-right: 5px;"></i>{{ $classroom->schedule->formattedTimeRange() }}
+                    </span>
+                @endif
             </div>
         </div>
 

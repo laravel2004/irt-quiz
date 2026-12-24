@@ -17,10 +17,12 @@ class Classroom extends Model
     protected $fillable = [
         'name',
         'description',
+        'total_meetings',
         'is_active',
     ];
 
     protected $casts = [
+        'total_meetings' => 'integer',
         'is_active' => 'boolean',
     ];
 

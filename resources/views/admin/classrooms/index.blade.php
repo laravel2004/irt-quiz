@@ -47,6 +47,7 @@
                     <th>NAMA CLASS</th>
                     <th>MENTOR (ADMIN SESI)</th>
                     <th style="width: 130px; text-align: center;">SISWA</th>
+                    <th style="width: 140px; text-align: center;">PERTEMUAN</th>
                     <th style="width: 130px; text-align: center;">STATUS</th>
                     <th style="width: 160px; text-align: center;">AKSI</th>
                 </tr>
@@ -64,6 +65,13 @@
                         @if($classroom->description)
                             <div style="font-size: 0.82rem; color: var(--text-secondary); margin-top: 2px;">
                                 {{ \Illuminate\Support\Str::limit($classroom->description, 70) }}
+                            </div>
+                        @endif
+                        @if($classroom->schedule?->formattedTimeRange())
+                            <div style="margin-top: 6px;">
+                                <span class="badge" style="background: rgba(13, 148, 136, 0.1); color: #0f766e; font-size: 0.76rem; padding: 3px 9px; font-weight: 600;">
+                                    <i class="fas fa-clock" style="margin-right: 4px;"></i>{{ $classroom->schedule->formattedTimeRange() }}
+                                </span>
                             </div>
                         @endif
                     </td>
@@ -95,6 +103,21 @@
                         </span>
                     </td>
                     <td style="text-align: center;">
+                        @if($classroom->total_meetings !== null)
+                            @if($classroom->total_meetings > 0)
+                                <span class="badge" style="background: rgba(13, 148, 136, 0.12); color: #0f766e; font-weight: 600;">
+                                    {{ number_format($classroom->total_meetings) }} Pertemuan
+                                </span>
+                            @else
+                                <span class="badge" style="background: rgba(239, 68, 68, 0.12); color: #dc2626; font-weight: 600;">
+                                    0 Pertemuan
+                                </span>
+                            @endif
+                        @else
+                            <span style="color: var(--text-secondary); font-size: 0.85rem;">-</span>
+                        @endif
+                    </td>
+                    <td style="text-align: center;">
                         <button type="button"
                                 onclick="toggleClassroomStatus({{ $classroom->id }})"
                                 title="Klik untuk ubah status"
@@ -118,7 +141,7 @@
                 </tr>
                 @empty
                 <tr>
-                    <td colspan="6" style="text-align: center; padding: 40px; color: var(--text-secondary);">
+                    <td colspan="7" style="text-align: center; padding: 40px; color: var(--text-secondary);">
                         Belum ada classroom yang dibuat.
                     </td>
                 </tr>

@@ -9,6 +9,7 @@ use App\Models\ClassroomSchedule;
 use App\Services\ClassroomAttendanceGeneratorService;
 use App\Traits\ResponseTrait;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
@@ -36,8 +37,8 @@ class ClassroomScheduleController extends Controller
         $submittedCount = (clone $statsQuery)->whereNotNull('submitted_at')->count();
         $pendingCount = (clone $statsQuery)->whereNull('submitted_at')->count();
 
-        // Query daftar jadwal hari ini dengan relasi classroom, daftar mentor kelas, dan mentor bertugas
-        $query = ClassroomAttendance::with(['classroom.mentors', 'mentor'])
+        // Query daftar jadwal hari ini dengan relasi classroom, daftar mentor kelas, mentor bertugas, dan master jadwal
+        $query = ClassroomAttendance::with(['classroom.mentors', 'mentor', 'schedule'])
             ->whereDate('meeting_date', $todayDate);
 
         if (! empty($validated['search'])) {
@@ -77,7 +78,7 @@ class ClassroomScheduleController extends Controller
     }
 
     /**
-     * Mengedit jadwal absensi yang BELUM disubmit (ubah mentor bertugas & tanggal pertemuan).
+     * Mengedit jadwal absensi yang BELUM disubmit (ubah mentor bertugas, tanggal pertemuan, & jam transaksi).
      */
     public function updatePendingAttendance(Request $request, int $classroomId, int $attendanceId)
     {
@@ -98,18 +99,44 @@ class ClassroomScheduleController extends Controller
             return $this->errorResponse('Jadwal absensi sudah disubmit. Gunakan halaman Edit Absensi untuk mengubah bukti & materi.', 422);
         }
 
-        $validator = Validator::make($request->all(), [
+        $input = $request->all();
+        if ($request->exists('start_time')) {
+            $input['start_time'] = ClassroomSchedule::normalizeTime($request->input('start_time'));
+        }
+        if ($request->exists('end_time')) {
+            $input['end_time'] = ClassroomSchedule::normalizeTime($request->input('end_time'));
+        }
+
+        $validator = Validator::make($input, [
             'mentor_id' => [
                 'nullable',
                 'integer',
                 Rule::exists('classroom_mentor', 'user_id')->where(fn ($q) => $q->where('classroom_id', $classroom->id)),
             ],
             'meeting_date' => ['required', 'date_format:Y-m-d'],
+            'start_time' => ['nullable', 'required_with:end_time', 'date_format:H:i'],
+            'end_time' => ['nullable', 'date_format:H:i'],
         ], [
             'mentor_id.exists' => 'Mentor harus merupakan mentor yang terdaftar di classroom ini.',
             'meeting_date.required' => 'Tanggal pertemuan wajib diisi.',
             'meeting_date.date_format' => 'Format tanggal pertemuan harus YYYY-MM-DD.',
+            'start_time.required_with' => 'Jam mulai wajib diisi jika jam selesai diisi.',
+            'start_time.date_format' => 'Format jam mulai harus HH:MM (contoh: 19:00).',
+            'end_time.date_format' => 'Format jam selesai harus HH:MM (contoh: 20:30).',
         ]);
+
+        $validator->after(function (\Illuminate\Validation\Validator $v) use ($input) {
+            if ($v->errors()->has('start_time') || $v->errors()->has('end_time')) {
+                return;
+            }
+
+            $startTime = $input['start_time'] ?? null;
+            $endTime = $input['end_time'] ?? null;
+
+            if ($startTime !== null && $endTime !== null && $endTime <= $startTime) {
+                $v->errors()->add('end_time', 'Jam selesai harus lebih besar dari jam mulai.');
+            }
+        });
 
         if ($validator->fails()) {
             return $this->validationResponse($validator->errors());
@@ -127,13 +154,20 @@ class ClassroomScheduleController extends Controller
             return $this->errorResponse('Sudah terdapat jadwal absensi untuk classroom ini pada tanggal tersebut.', 422);
         }
 
-        $attendance->update([
+        $updateData = [
             'mentor_id' => $request->filled('mentor_id') ? (int) $request->input('mentor_id') : null,
             'meeting_date' => $targetDate,
-        ]);
+        ];
+
+        if ($request->exists('start_time') || $request->exists('end_time')) {
+            $updateData['start_time'] = $input['start_time'] ?? null;
+            $updateData['end_time'] = $input['end_time'] ?? null;
+        }
+
+        $attendance->update($updateData);
 
         return $this->successResponse(
-            $attendance->fresh(['mentor', 'classroom']),
+            $attendance->fresh(['mentor', 'classroom', 'schedule']),
             'Jadwal absensi berhasil diperbarui.'
         );
     }
@@ -164,15 +198,33 @@ class ClassroomScheduleController extends Controller
             return redirect()->route('admin.classrooms.today-schedules.index')->with('error', 'Data jadwal absensi tidak ditemukan.');
         }
 
-        // Bersihkan file di storage public agar tidak meninggalkan file yatim
-        if ($attendance->screenshoot_zoom) {
-            Storage::disk('public')->delete($attendance->screenshoot_zoom);
-        }
-        if ($attendance->file_materi) {
-            Storage::disk('public')->delete($attendance->file_materi);
-        }
+        $zoomPath = $attendance->screenshoot_zoom;
+        $materiPath = $attendance->file_materi;
 
-        $attendance->delete();
+        $deletedRows = DB::transaction(function () use ($classroom, $attendance): int {
+            $deleted = ClassroomAttendance::where('id', $attendance->id)
+                ->where('classroom_id', $classroom->id)
+                ->delete();
+
+            // Jika baris transaksi benar-benar terhapus & classroom memakai kuota pertemuan, kembalikan +1
+            if ($deleted > 0) {
+                Classroom::where('id', $classroom->id)
+                    ->whereNotNull('total_meetings')
+                    ->increment('total_meetings', 1);
+            }
+
+            return $deleted;
+        });
+
+        // Bersihkan file di storage public setelah transaksi DB berhasil commit agar tidak meninggalkan file yatim
+        if ($deletedRows > 0) {
+            if ($zoomPath) {
+                Storage::disk('public')->delete($zoomPath);
+            }
+            if ($materiPath) {
+                Storage::disk('public')->delete($materiPath);
+            }
+        }
 
         if ($request->ajax() || $request->wantsJson()) {
             return $this->successResponse(null, 'Jadwal absensi berhasil dihapus.');
@@ -198,7 +250,7 @@ class ClassroomScheduleController extends Controller
         $primaryMentor = $classroom->mentors->first(fn ($mentor) => (bool) $mentor->pivot->is_priority);
         $defaultMentorId = $schedule?->mentor_id ?? $primaryMentor?->id;
 
-        $attendancesQuery = ClassroomAttendance::with('mentor')
+        $attendancesQuery = ClassroomAttendance::with(['mentor', 'schedule'])
             ->where('classroom_id', $classroom->id)
             ->orderByDesc('meeting_date')
             ->orderByDesc('id');
@@ -222,7 +274,7 @@ class ClassroomScheduleController extends Controller
     }
 
     /**
-     * Menyimpan / memperbarui master jadwal di classroom_schedules.
+     * Menyimpan / memperbarui master jadwal (mentor, jam pertemuan, dan hari aktif) di classroom_schedules.
      */
     public function update(Request $request, int $id)
     {
@@ -231,12 +283,22 @@ class ClassroomScheduleController extends Controller
             return redirect()->route('admin.classrooms.index')->with('error', 'Classroom tidak ditemukan.');
         }
 
-        $validated = $request->validate([
+        $input = $request->all();
+        if ($request->exists('start_time')) {
+            $input['start_time'] = ClassroomSchedule::normalizeTime($request->input('start_time'));
+        }
+        if ($request->exists('end_time')) {
+            $input['end_time'] = ClassroomSchedule::normalizeTime($request->input('end_time'));
+        }
+
+        $validator = Validator::make($input, [
             'mentor_id' => [
                 'nullable',
                 'integer',
                 Rule::exists('classroom_mentor', 'user_id')->where(fn ($q) => $q->where('classroom_id', $classroom->id)),
             ],
+            'start_time' => ['nullable', 'required_with:end_time', 'date_format:H:i'],
+            'end_time' => ['nullable', 'date_format:H:i'],
             'is_sunday' => ['nullable', 'boolean'],
             'is_monday' => ['nullable', 'boolean'],
             'is_tuesday' => ['nullable', 'boolean'],
@@ -246,23 +308,48 @@ class ClassroomScheduleController extends Controller
             'is_saturday' => ['nullable', 'boolean'],
         ], [
             'mentor_id.exists' => 'Default mentor harus merupakan mentor yang terdaftar di classroom ini.',
+            'start_time.required_with' => 'Jam mulai wajib diisi jika jam selesai diisi.',
+            'start_time.date_format' => 'Format jam mulai harus HH:MM (contoh: 19:00).',
+            'end_time.date_format' => 'Format jam selesai harus HH:MM (contoh: 20:30).',
         ]);
+
+        $validator->after(function (\Illuminate\Validation\Validator $v) use ($input) {
+            if ($v->errors()->has('start_time') || $v->errors()->has('end_time')) {
+                return;
+            }
+
+            $startTime = $input['start_time'] ?? null;
+            $endTime = $input['end_time'] ?? null;
+
+            if ($startTime !== null && $endTime !== null && $endTime <= $startTime) {
+                $v->errors()->add('end_time', 'Jam selesai harus lebih besar dari jam mulai.');
+            }
+        });
+
+        $validated = $validator->validate();
 
         // Jika mentor_id tidak dikirim, fallback otomatis ke Mentor Utama (is_priority = true)
         $mentorId = $validated['mentor_id'] ?? $classroom->priorityMentors()->value('users.id');
 
+        $scheduleData = [
+            'mentor_id' => $mentorId,
+            'is_sunday' => $request->boolean('is_sunday'),
+            'is_monday' => $request->boolean('is_monday'),
+            'is_tuesday' => $request->boolean('is_tuesday'),
+            'is_wednesday' => $request->boolean('is_wednesday'),
+            'is_thursday' => $request->boolean('is_thursday'),
+            'is_friday' => $request->boolean('is_friday'),
+            'is_saturday' => $request->boolean('is_saturday'),
+        ];
+
+        if ($request->exists('start_time') || $request->exists('end_time')) {
+            $scheduleData['start_time'] = $input['start_time'] ?? null;
+            $scheduleData['end_time'] = $input['end_time'] ?? null;
+        }
+
         ClassroomSchedule::updateOrCreate(
             ['classroom_id' => $classroom->id],
-            [
-                'mentor_id' => $mentorId,
-                'is_sunday' => $request->boolean('is_sunday'),
-                'is_monday' => $request->boolean('is_monday'),
-                'is_tuesday' => $request->boolean('is_tuesday'),
-                'is_wednesday' => $request->boolean('is_wednesday'),
-                'is_thursday' => $request->boolean('is_thursday'),
-                'is_friday' => $request->boolean('is_friday'),
-                'is_saturday' => $request->boolean('is_saturday'),
-            ]
+            $scheduleData
         );
 
         return redirect()
@@ -293,6 +380,12 @@ class ClassroomScheduleController extends Controller
             return redirect()
                 ->route('admin.classrooms.schedule.edit', $classroom->id)
                 ->with('error', 'Hari ini tidak termasuk jadwal aktif classroom ini.');
+        }
+
+        if ($classroom->total_meetings !== null && $classroom->total_meetings <= 0) {
+            return redirect()
+                ->route('admin.classrooms.schedule.edit', $classroom->id)
+                ->with('error', 'Jumlah pertemuan classroom ini sudah habis (0). Tambahkan jumlah pertemuan di Edit Classroom terlebih dahulu.');
         }
 
         $created = $generator->generateForSchedule($classroom->schedule, $today);
@@ -365,7 +458,7 @@ class ClassroomScheduleController extends Controller
             ? route('admin.classrooms.today-schedules.index')
             : route('admin.classrooms.schedule.edit', $classroom->id);
 
-        $attendance = ClassroomAttendance::with('mentor')
+        $attendance = ClassroomAttendance::with(['mentor', 'schedule'])
             ->where('id', $attendanceId)
             ->where('classroom_id', $classroom->id)
             ->first();

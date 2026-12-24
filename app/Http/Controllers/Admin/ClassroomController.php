@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\Classroom;
 use App\Models\ClassroomMentor;
+use App\Models\ClassroomSchedule;
 use App\Models\User;
 use App\Traits\ResponseTrait;
 use Illuminate\Http\Request;
@@ -21,7 +22,7 @@ class ClassroomController extends Controller
      */
     public function index(Request $request)
     {
-        $query = Classroom::with(['mentors'])
+        $query = Classroom::with(['mentors', 'schedule'])
             ->withCount(['mentors', 'students'])
             ->latest();
 
@@ -83,6 +84,7 @@ class ClassroomController extends Controller
         $classroom = Classroom::with([
             'mentors' => fn ($q) => $q->select('users.id', 'users.name', 'users.email'),
             'students' => fn ($q) => $q->select('users.id', 'users.name', 'users.email', 'users.jenjang'),
+            'schedule',
         ])->find($id);
 
         if (! $classroom) {
@@ -172,17 +174,22 @@ class ClassroomController extends Controller
     }
 
     /**
-     * Membuat classroom baru beserta relasi mentor (admin_sesi + is_priority) dan siswa (basic).
+     * Membuat classroom baru beserta relasi mentor (admin_sesi + is_priority), siswa (basic),
+     * dan jadwal jam (opsional) di tabel classroom_schedules.
      */
     public function store(Request $request)
     {
         $mentorIds = array_values(array_unique(array_map('intval', (array) $request->input('mentor_ids', []))));
         $studentIds = array_values(array_unique(array_map('intval', (array) $request->input('student_ids', []))));
+        $input = $this->withNormalizedScheduleTimes($request);
 
-        $validator = Validator::make($request->all(), [
+        $validator = Validator::make($input, [
             'name' => ['required', 'string', 'max:255'],
             'description' => ['nullable', 'string'],
+            'total_meetings' => ['nullable', 'integer', 'min:0', 'max:10000'],
             'is_active' => ['nullable', 'boolean'],
+            'start_time' => ['nullable', 'required_with:end_time', 'date_format:H:i'],
+            'end_time' => ['nullable', 'date_format:H:i'],
             'mentor_ids' => ['nullable', 'array'],
             'mentor_ids.*' => [
                 'integer',
@@ -200,10 +207,18 @@ class ClassroomController extends Controller
             ],
         ], [
             'name.required' => 'Nama class wajib diisi.',
+            'total_meetings.integer' => 'Jumlah pertemuan harus berupa angka bulat.',
+            'total_meetings.min' => 'Jumlah pertemuan tidak boleh kurang dari 0.',
+            'total_meetings.max' => 'Jumlah pertemuan maksimal 10.000.',
+            'start_time.required_with' => 'Jam mulai wajib diisi jika jam selesai diisi.',
+            'start_time.date_format' => 'Format jam mulai harus HH:MM (contoh: 19:00).',
+            'end_time.date_format' => 'Format jam selesai harus HH:MM (contoh: 20:30).',
             'mentor_ids.*.exists' => 'User yang dipilih sebagai mentor harus memiliki role admin_sesi.',
             'priority_mentor_id.in' => 'Mentor utama harus termasuk dalam daftar mentor yang dipilih.',
             'student_ids.*.exists' => 'User yang dipilih sebagai siswa harus memiliki role basic.',
         ]);
+
+        $this->validateScheduleTimeOrder($validator, $input['start_time'] ?? null, $input['end_time'] ?? null);
 
         if ($validator->fails()) {
             return $this->validationResponse($validator->errors());
@@ -212,11 +227,18 @@ class ClassroomController extends Controller
         $priorityMentorId = $request->filled('priority_mentor_id')
             ? (int) $request->input('priority_mentor_id')
             : null;
+        $startTime = $input['start_time'] ?? null;
+        $endTime = $input['end_time'] ?? null;
+        $rawTotalMeetings = $request->input('total_meetings');
+        $totalMeetings = ($rawTotalMeetings === null || $rawTotalMeetings === '')
+            ? null
+            : (int) $rawTotalMeetings;
 
-        $classroom = DB::transaction(function () use ($request, $mentorIds, $studentIds, $priorityMentorId) {
+        $classroom = DB::transaction(function () use ($request, $mentorIds, $studentIds, $priorityMentorId, $startTime, $endTime, $totalMeetings) {
             $classroom = Classroom::create([
                 'name' => $request->input('name'),
                 'description' => $request->input('description'),
+                'total_meetings' => $totalMeetings,
                 'is_active' => $request->has('is_active') ? $request->boolean('is_active') : true,
             ]);
 
@@ -232,7 +254,16 @@ class ClassroomController extends Controller
                 $classroom->students()->sync($studentIds);
             }
 
-            return $classroom->load(['mentors', 'students']);
+            if ($startTime !== null || $endTime !== null) {
+                ClassroomSchedule::create([
+                    'classroom_id' => $classroom->id,
+                    'mentor_id' => $priorityMentorId,
+                    'start_time' => $startTime,
+                    'end_time' => $endTime,
+                ]);
+            }
+
+            return $classroom->load(['mentors', 'students', 'schedule']);
         });
 
         return $this->successResponse($classroom, 'Classroom berhasil dibuat.', 201);
@@ -243,7 +274,7 @@ class ClassroomController extends Controller
      */
     public function show(Request $request, int $id)
     {
-        $classroom = Classroom::find($id);
+        $classroom = Classroom::with('schedule')->find($id);
 
         if (! $classroom) {
             if ($request->ajax() || $request->wantsJson()) {
@@ -254,14 +285,18 @@ class ClassroomController extends Controller
         }
 
         if ($request->ajax() || $request->wantsJson()) {
-            $classroom->load(['mentors', 'students']);
+            $classroom->load(['mentors', 'students', 'schedule']);
             $priorityMentor = $classroom->mentors->first(fn ($mentor) => (bool) $mentor->pivot->is_priority);
 
             return $this->successResponse([
                 'id' => $classroom->id,
                 'name' => $classroom->name,
                 'description' => $classroom->description,
+                'total_meetings' => $classroom->total_meetings,
                 'is_active' => (bool) $classroom->is_active,
+                'start_time' => $classroom->schedule?->formattedStartTime(),
+                'end_time' => $classroom->schedule?->formattedEndTime(),
+                'schedule_time_label' => $classroom->schedule?->formattedTimeRange(),
                 'mentor_ids' => $classroom->mentors->pluck('id')->values(),
                 'priority_mentor_id' => $priorityMentor?->id,
                 'student_ids' => $classroom->students->pluck('id')->values(),
@@ -334,7 +369,8 @@ class ClassroomController extends Controller
     }
 
     /**
-     * Memperbarui data classroom beserta sinkronisasi mentor (is_priority) dan siswa.
+     * Memperbarui data classroom beserta sinkronisasi mentor (is_priority), siswa,
+     * dan jadwal jam pada classroom_schedules (tanpa menimpa hari aktif & mentor jadwal).
      */
     public function update(Request $request, int $id)
     {
@@ -345,11 +381,15 @@ class ClassroomController extends Controller
 
         $mentorIds = array_values(array_unique(array_map('intval', (array) $request->input('mentor_ids', []))));
         $studentIds = array_values(array_unique(array_map('intval', (array) $request->input('student_ids', []))));
+        $input = $this->withNormalizedScheduleTimes($request);
 
-        $validator = Validator::make($request->all(), [
+        $validator = Validator::make($input, [
             'name' => ['required', 'string', 'max:255'],
             'description' => ['nullable', 'string'],
+            'total_meetings' => ['nullable', 'integer', 'min:0', 'max:10000'],
             'is_active' => ['required', 'boolean'],
+            'start_time' => ['nullable', 'required_with:end_time', 'date_format:H:i'],
+            'end_time' => ['nullable', 'date_format:H:i'],
             'mentor_ids' => ['nullable', 'array'],
             'mentor_ids.*' => [
                 'integer',
@@ -367,10 +407,18 @@ class ClassroomController extends Controller
             ],
         ], [
             'name.required' => 'Nama class wajib diisi.',
+            'total_meetings.integer' => 'Jumlah pertemuan harus berupa angka bulat.',
+            'total_meetings.min' => 'Jumlah pertemuan tidak boleh kurang dari 0.',
+            'total_meetings.max' => 'Jumlah pertemuan maksimal 10.000.',
+            'start_time.required_with' => 'Jam mulai wajib diisi jika jam selesai diisi.',
+            'start_time.date_format' => 'Format jam mulai harus HH:MM (contoh: 19:00).',
+            'end_time.date_format' => 'Format jam selesai harus HH:MM (contoh: 20:30).',
             'mentor_ids.*.exists' => 'User yang dipilih sebagai mentor harus memiliki role admin_sesi.',
             'priority_mentor_id.in' => 'Mentor utama harus termasuk dalam daftar mentor yang dipilih.',
             'student_ids.*.exists' => 'User yang dipilih sebagai siswa harus memiliki role basic.',
         ]);
+
+        $this->validateScheduleTimeOrder($validator, $input['start_time'] ?? null, $input['end_time'] ?? null);
 
         if ($validator->fails()) {
             return $this->validationResponse($validator->errors());
@@ -379,13 +427,27 @@ class ClassroomController extends Controller
         $priorityMentorId = $request->filled('priority_mentor_id')
             ? (int) $request->input('priority_mentor_id')
             : null;
+        $hasTimeFields = $request->exists('start_time') || $request->exists('end_time');
+        $startTime = $input['start_time'] ?? null;
+        $endTime = $input['end_time'] ?? null;
+        $hasTotalMeetingsField = $request->exists('total_meetings');
+        $rawTotalMeetings = $request->input('total_meetings');
+        $totalMeetings = ($rawTotalMeetings === null || $rawTotalMeetings === '')
+            ? null
+            : (int) $rawTotalMeetings;
 
-        DB::transaction(function () use ($classroom, $request, $mentorIds, $studentIds, $priorityMentorId) {
-            $classroom->update([
+        DB::transaction(function () use ($classroom, $request, $mentorIds, $studentIds, $priorityMentorId, $hasTimeFields, $startTime, $endTime, $hasTotalMeetingsField, $totalMeetings) {
+            $classroomUpdateData = [
                 'name' => $request->input('name'),
                 'description' => $request->input('description'),
                 'is_active' => $request->boolean('is_active'),
-            ]);
+            ];
+
+            if ($hasTotalMeetingsField) {
+                $classroomUpdateData['total_meetings'] = $totalMeetings;
+            }
+
+            $classroom->update($classroomUpdateData);
 
             $mentorSyncData = [];
             foreach ($mentorIds as $mentorId) {
@@ -395,9 +457,28 @@ class ClassroomController extends Controller
             }
             $classroom->mentors()->sync($mentorSyncData);
             $classroom->students()->sync($studentIds);
+
+            if ($hasTimeFields) {
+                $existingSchedule = $classroom->schedule()->first();
+
+                if ($existingSchedule) {
+                    // Hanya perbarui jam; jangan menimpa mentor_id maupun flag hari aktif (is_sunday..is_saturday)
+                    $existingSchedule->update([
+                        'start_time' => $startTime,
+                        'end_time' => $endTime,
+                    ]);
+                } elseif ($startTime !== null || $endTime !== null) {
+                    ClassroomSchedule::create([
+                        'classroom_id' => $classroom->id,
+                        'mentor_id' => $priorityMentorId,
+                        'start_time' => $startTime,
+                        'end_time' => $endTime,
+                    ]);
+                }
+            }
         });
 
-        return $this->successResponse($classroom->fresh(['mentors', 'students']), 'Classroom berhasil diperbarui.');
+        return $this->successResponse($classroom->fresh(['mentors', 'students', 'schedule']), 'Classroom berhasil diperbarui.');
     }
 
     /**
@@ -589,5 +670,39 @@ class ClassroomController extends Controller
         }
 
         return $this->successResponse(null, 'Siswa berhasil dihapus dari classroom.');
+    }
+
+    /**
+     * Mengembalikan salinan input request dengan start_time & end_time yang sudah dinormalisasi.
+     */
+    private function withNormalizedScheduleTimes(Request $request): array
+    {
+        $input = $request->all();
+
+        if ($request->exists('start_time')) {
+            $input['start_time'] = ClassroomSchedule::normalizeTime($request->input('start_time'));
+        }
+
+        if ($request->exists('end_time')) {
+            $input['end_time'] = ClassroomSchedule::normalizeTime($request->input('end_time'));
+        }
+
+        return $input;
+    }
+
+    /**
+     * Memastikan jam selesai lebih besar dari jam mulai jika keduanya valid dan terisi.
+     */
+    private function validateScheduleTimeOrder(\Illuminate\Validation\Validator $validator, ?string $startTime, ?string $endTime): void
+    {
+        $validator->after(function (\Illuminate\Validation\Validator $v) use ($startTime, $endTime) {
+            if ($v->errors()->has('start_time') || $v->errors()->has('end_time')) {
+                return;
+            }
+
+            if ($startTime !== null && $endTime !== null && $endTime <= $startTime) {
+                $v->errors()->add('end_time', 'Jam selesai harus lebih besar dari jam mulai.');
+            }
+        });
     }
 }

@@ -17,6 +17,8 @@ class ClassroomSchedule extends Model
     protected $fillable = [
         'classroom_id',
         'mentor_id',
+        'start_time',
+        'end_time',
         'is_sunday',
         'is_monday',
         'is_tuesday',
@@ -81,6 +83,76 @@ class ClassroomSchedule extends Model
         }
 
         return $labels;
+    }
+
+    /**
+     * Menormalisasi input jam dari request/form:
+     * - null / string kosong -> null
+     * - format valid HH:MM:SS (misal 19:00:00) -> HH:MM (19:00)
+     * - string lain (termasuk format tidak valid) -> dikembalikan apa adanya agar tertangkap validasi.
+     */
+    public static function normalizeTime(mixed $value): ?string
+    {
+        if ($value === null) {
+            return null;
+        }
+
+        $trimmed = trim((string) $value);
+        if ($trimmed === '') {
+            return null;
+        }
+
+        if (preg_match('/^([01]\d|2[0-3]):[0-5]\d:[0-5]\d$/', $trimmed) === 1) {
+            return substr($trimmed, 0, 5);
+        }
+
+        return $trimmed;
+    }
+
+    /**
+     * Mengembalikan start_time dalam format HH:MM (kompatibel dengan <input type="time"> di MySQL & SQLite).
+     */
+    public function formattedStartTime(): ?string
+    {
+        if (! $this->start_time) {
+            return null;
+        }
+
+        return substr((string) $this->start_time, 0, 5);
+    }
+
+    /**
+     * Mengembalikan end_time dalam format HH:MM (kompatibel dengan <input type="time"> di MySQL & SQLite).
+     */
+    public function formattedEndTime(): ?string
+    {
+        if (! $this->end_time) {
+            return null;
+        }
+
+        return substr((string) $this->end_time, 0, 5);
+    }
+
+    /**
+     * Mengembalikan label rentang jam untuk ditampilkan di UI, misal:
+     * - "19:00 - 20:30 WIB" (jika keduanya terisi)
+     * - "19:00 WIB" (jika hanya start_time yang terisi)
+     * - null (jika keduanya kosong)
+     */
+    public function formattedTimeRange(): ?string
+    {
+        $start = $this->formattedStartTime();
+        $end = $this->formattedEndTime();
+
+        if ($start && $end) {
+            return "{$start} - {$end} WIB";
+        }
+
+        if ($start) {
+            return "{$start} WIB";
+        }
+
+        return null;
     }
 
     public function classroom(): BelongsTo

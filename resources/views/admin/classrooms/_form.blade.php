@@ -65,6 +65,56 @@
             <span class="error-msg" id="error-description" style="color: #ef4444; font-size: 0.82rem; display: none; margin-top: 4px;"></span>
         </div>
 
+        <div class="form-group">
+            <label for="classroomTotalMeetings">Jumlah Pertemuan <span style="font-size: 0.78rem; color: var(--text-secondary);">(Opsional)</span></label>
+            <input type="number"
+                   id="classroomTotalMeetings"
+                   name="total_meetings"
+                   class="form-input"
+                   min="0"
+                   max="10000"
+                   step="1"
+                   value="{{ ($isEdit && $classroom->total_meetings !== null) ? $classroom->total_meetings : '' }}"
+                   placeholder="Contoh: 12 (kosongkan jika tidak dibatasi)">
+            <small style="color: var(--text-secondary); display: block; margin-top: 4px; font-size: 0.8rem;">
+                <i class="fas fa-info-circle" style="margin-right: 4px;"></i>
+                Otomatis berkurang <strong>1</strong> setiap kali presensi digenerate, dan bertambah <strong>1</strong> jika transaksi presensi dihapus. Kosongkan jika tidak dibatasi.
+            </small>
+            <span class="error-msg" id="error-total_meetings" style="color: #ef4444; font-size: 0.82rem; display: none; margin-top: 4px;"></span>
+        </div>
+
+        <div class="form-group">
+            <label style="margin-bottom: 8px; display: block;">
+                Jadwal Jam Kelas (WIB) <span style="font-size: 0.78rem; color: var(--text-secondary);">(Opsional)</span>
+            </label>
+            <div class="classroom-time-grid" style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px;">
+                <div>
+                    <label for="classroomStartTime" style="font-size: 0.84rem; color: var(--text-secondary); margin-bottom: 4px;">Jam Mulai</label>
+                    <input type="time"
+                           id="classroomStartTime"
+                           name="start_time"
+                           class="form-input"
+                           value="{{ $isEdit ? ($classroom->schedule?->formattedStartTime() ?? '') : '' }}"
+                           style="margin-bottom: 0;">
+                    <span class="error-msg" id="error-start_time" style="color: #ef4444; font-size: 0.82rem; display: none; margin-top: 4px;"></span>
+                </div>
+                <div>
+                    <label for="classroomEndTime" style="font-size: 0.84rem; color: var(--text-secondary); margin-bottom: 4px;">Jam Selesai</label>
+                    <input type="time"
+                           id="classroomEndTime"
+                           name="end_time"
+                           class="form-input"
+                           value="{{ $isEdit ? ($classroom->schedule?->formattedEndTime() ?? '') : '' }}"
+                           style="margin-bottom: 0;">
+                    <span class="error-msg" id="error-end_time" style="color: #ef4444; font-size: 0.82rem; display: none; margin-top: 4px;"></span>
+                </div>
+            </div>
+            <small style="color: var(--text-secondary); display: block; margin-top: 6px; font-size: 0.8rem;">
+                <i class="fas fa-clock" style="margin-right: 4px;"></i>
+                Jadwal jam ini tersinkronisasi dengan halaman <strong>Setting Jadwal Classroom</strong> dan tetap dapat diubah kapan saja di sana.
+            </small>
+        </div>
+
         <div class="form-group" style="margin-bottom: 0; display: flex; align-items: center; gap: 10px;">
             <input type="checkbox"
                    id="classroomIsActive"
@@ -226,6 +276,11 @@
 <style>
     @media (max-width: 960px) {
         .classroom-member-grid {
+            grid-template-columns: 1fr !important;
+        }
+    }
+    @media (max-width: 640px) {
+        .classroom-time-grid {
             grid-template-columns: 1fr !important;
         }
     }
@@ -655,10 +710,15 @@
         const submitBtn = document.getElementById('submitClassroomBtn');
         submitBtn.disabled = true;
 
+        const totalMeetingsRaw = document.getElementById('classroomTotalMeetings').value.trim();
+
         const payload = {
             name: document.getElementById('classroomName').value,
             description: document.getElementById('classroomDescription').value,
+            total_meetings: totalMeetingsRaw === '' ? null : Number(totalMeetingsRaw),
             is_active: document.getElementById('classroomIsActive').checked,
+            start_time: document.getElementById('classroomStartTime').value || null,
+            end_time: document.getElementById('classroomEndTime').value || null,
             mentor_ids: Array.from(selectedMentors.keys()),
             priority_mentor_id: priorityMentorId ? Number(priorityMentorId) : null,
             student_ids: Array.from(selectedStudents.keys())

@@ -3,11 +3,9 @@ untuk nanti di implementasikan oleh junior programmer
 atau ai model yang lebih murah
 
 Isi planningnya adalah sebagai berikut :
-1. lihat dibagian ini ya http://localhost:8000/admin/participants/134/attendances
-2. nah aku mau ada export data sesuai dengan filter yang diterapkan.
-3. ambil semua ya kan engga di pagination kalau export
-4. export nya ada 2 opsi excel dan csv ya
-5. isinya itu tanggal pertemuan, classroom, status, link" yang tersedia
+1. untuk form edit dan create di classroom tambahkan jumlah pertemuan ya dan tampilkan di list nya juga.
+2. nanti kalau presensi di generate otomatis di kurangi 1 ya.
+3. tapi nanti kalau transaction presensi di hapus otomatis nambah 1 gitu ya
 
 Buat tahapan tahapan yang harus dilakukan untuk mengimplementasi fitur ini, jelaskan secara detail
 dengan target  junior programmer atau model yang lebih murah bisa mengerjakan

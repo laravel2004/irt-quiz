@@ -44,6 +44,11 @@
             <div>
                 <div style="font-size: 0.76rem; color: var(--text-secondary); text-transform: uppercase; font-weight: 600;">Tanggal Pertemuan</div>
                 <div style="font-weight: 600; margin-top: 2px;">{{ $attendance->meeting_date->translatedFormat('l, d M Y') }}</div>
+                @if($attendance->effectiveTimeRange())
+                    <div style="font-size: 0.8rem; color: #0f766e; font-weight: 600; margin-top: 3px;">
+                        <i class="fas fa-clock" style="margin-right: 4px;"></i>{{ $attendance->effectiveTimeRange() }}
+                    </div>
+                @endif
             </div>
             <div>
                 <div style="font-size: 0.76rem; color: var(--text-secondary); text-transform: uppercase; font-weight: 600;">Mentor Bertugas</div>
