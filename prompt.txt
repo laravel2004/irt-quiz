@@ -3,9 +3,8 @@ untuk nanti di implementasikan oleh junior programmer
 atau ai model yang lebih murah
 
 Isi planningnya adalah sebagai berikut :
-1. lihat disini http://localhost:8000/admin/sessions/1.
-2. itu kan ada daftar peserta kan nah itu aku mau ada bulk delete gitu ya.
-3. jadi ada action bulk delete nanti muncul modal terus nanti bisa dipilihin siapa aja yang mau di hapus dari sesi ujian gitu ya
+1. lihat bagian ini http://localhost:8000/admin/sessions/1
+2. aku mau ada tambahan action masal kayak hapus tapi ngubah previlege antara general dan premium
 
 Buat tahapan tahapan yang harus dilakukan untuk mengimplementasi fitur ini, jelaskan secara detail
 dengan target  junior programmer atau model yang lebih murah bisa mengerjakan
