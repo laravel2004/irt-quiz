@@ -30,7 +30,8 @@ RUN chown -R root:root /app/storage /app/bootstrap/cache && \
 # Create storage link
 RUN php artisan storage:link
 
-# PHP Memory & OPcache configuration for 2GB RAM Server to prevent OOM
+# PHP Memory, Upload & OPcache configuration for 2GB RAM Server to prevent OOM
+COPY docker/php/uploads.ini /usr/local/etc/php/conf.d/uploads.ini
 RUN echo "memory_limit = 128M" > /usr/local/etc/php/conf.d/memory-limit.ini \
     && echo "max_execution_time = 60" >> /usr/local/etc/php/conf.d/memory-limit.ini \
     && echo "max_input_time = 60" >> /usr/local/etc/php/conf.d/memory-limit.ini \

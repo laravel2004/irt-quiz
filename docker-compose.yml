@@ -35,6 +35,7 @@ services:
         condition: service_healthy
     volumes:
       - ./storage:/app/storage
+      - ./docker/php/uploads.ini:/usr/local/etc/php/conf.d/uploads.ini:ro
     deploy:
       resources:
         limits:
