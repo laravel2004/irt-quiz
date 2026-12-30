@@ -100,7 +100,9 @@ class ParticipantClassroomActivityTest extends TestCase
             ->get(route('participant.classrooms.activities.show', [$this->classroom->id, $activity->id]))
             ->assertOk()
             ->assertSee('Materi Pembelajaran')
-            ->assertSee('Link Zoom Meeting')
+            ->assertSee('Rekaman Zoom Pertemuan')
+            ->assertSee('Tonton Rekaman Pertemuan')
+            ->assertDontSee('Link Zoom Meeting')
             ->assertSee('attendances/materi/modul.pdf', false)
             ->assertSee('https://drive.google.com/materi-1', false)
             ->assertSee('https://zoom.us/rec/meeting-1', false)
@@ -122,7 +124,7 @@ class ParticipantClassroomActivityTest extends TestCase
             ->get(route('participant.classrooms.activities.show', [$this->classroom->id, $activityWithoutZoom->id]))
             ->assertOk()
             ->assertSee('https://drive.google.com/materi-2', false)
-            ->assertSee('Link rekaman Zoom belum tersedia untuk pertemuan ini.');
+            ->assertSee('Rekaman Zoom belum tersedia untuk pertemuan ini.');
     }
 
     public function test_activity_detail_enforces_enrollment_active_status_and_idor_protection(): void

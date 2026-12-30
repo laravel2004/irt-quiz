@@ -25,7 +25,7 @@ class ClassroomAttendanceGeneratorService
         $dayColumn = ClassroomSchedule::columnForDate($targetDate);
         $dateString = $targetDate->toDateString();
 
-        $schedules = ClassroomSchedule::with(['classroom.priorityMentors'])
+        $schedules = ClassroomSchedule::with(['classroom.priorityMentors', 'dayMentors'])
             ->where($dayColumn, true)
             ->whereHas('classroom', fn ($q) => $q->where('is_active', true))
             ->get();
@@ -70,7 +70,7 @@ class ClassroomAttendanceGeneratorService
         $dateString = $targetDate->toDateString();
 
         try {
-            return DB::transaction(function () use ($schedule, $dateString): bool {
+            return DB::transaction(function () use ($schedule, $targetDate, $dateString): bool {
                 // Lock row classroom agar pengecekan kuota & decrement aman dari race condition
                 $lockedClassroom = Classroom::where('id', $schedule->classroom_id)
                     ->lockForUpdate()
@@ -93,8 +93,15 @@ class ClassroomAttendanceGeneratorService
                     return false;
                 }
 
-                // Prioritaskan mentor_id pada schedule; jika kosong, fallback ke Mentor Utama (is_priority = true)
-                $mentorId = $schedule->mentor_id;
+                // Prioritas 1: Mentor khusus yang terdaftar pada hari tersebut (classroom_schedule_day_mentors)
+                $mentorId = $schedule->mentorIdForDate($targetDate);
+
+                // Prioritas 2: Fallback ke default mentor_id pada classroom_schedules (kompatibilitas jadwal lama)
+                if (! $mentorId) {
+                    $mentorId = $schedule->mentor_id;
+                }
+
+                // Prioritas 3: Fallback terakhir ke Mentor Utama classroom (is_priority = true)
                 if (! $mentorId) {
                     $primaryMentor = $lockedClassroom->priorityMentors()->first();
                     $mentorId = $primaryMentor?->id;

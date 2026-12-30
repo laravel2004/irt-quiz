@@ -3,8 +3,9 @@ untuk nanti di implementasikan oleh junior programmer
 atau ai model yang lebih murah
 
 Isi planningnya adalah sebagai berikut :
-1. lihat dibagian ini admin/classrooms?page=2.
-2. untuk button action preview itu kalau di redirect ke halaman baru ya jangan di modal kayak gitu.
+1. cari semua form search yang ada di semua halaman ya
+2. setelah itu kalau udah ketemu tambahkan button search ya
+
 
 Buat tahapan tahapan yang harus dilakukan untuk mengimplementasi fitur ini, jelaskan secara detail
 dengan target  junior programmer atau model yang lebih murah bisa mengerjakan

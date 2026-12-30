@@ -21,11 +21,14 @@
             </div>
 
             <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
-                <form method="GET" action="{{ route('participant.exams.index') }}" style="display: flex; gap: 8px; align-items: center; margin: 0;">
+                <form method="GET" action="{{ route('participant.exams.index') }}" style="display: flex; gap: 8px; align-items: center; margin: 0; flex-wrap: wrap;">
                     <div style="position: relative; width: 220px;">
                         <i class="fas fa-search" style="position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: var(--text-secondary); font-size: 0.85rem;"></i>
                         <input type="text" name="search" class="form-input" placeholder="Cari nama ujian..." value="{{ request('search') }}" style="padding: 9px 12px 9px 34px; margin-bottom: 0; font-size: 0.88rem;">
                     </div>
+                    <button type="submit" class="btn-primary" style="padding: 9px 14px; font-size: 0.85rem; flex-shrink: 0; white-space: nowrap;">
+                        <i class="fas fa-search"></i> Cari
+                    </button>
                     @if(request('search'))
                         <a href="{{ route('participant.exams.index') }}" class="btn-primary" style="background: #f1f5f9; color: #0f172a; border: 1px solid #cbd5e1; padding: 9px 14px; font-size: 0.85rem; text-decoration: none;">
                             Reset

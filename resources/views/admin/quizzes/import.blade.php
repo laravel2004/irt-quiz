@@ -40,12 +40,16 @@
 
             <div style="position: relative; flex: 2; min-width: 200px;">
                 <i class="fas fa-search" style="position: absolute; left: 16px; top: 50%; transform: translateY(-50%); color: var(--text-secondary);"></i>
-                <input type="text" name="search" id="searchInput" class="form-input" placeholder="Cari soal (tekan enter)..." value="{{ $search ?? '' }}" style="width: 100%; padding-left: 44px; margin-bottom: 0;">
+                <input type="text" name="search" id="searchInput" class="form-input" placeholder="Cari soal..." value="{{ $search ?? '' }}" style="width: 100%; padding-left: 44px; margin-bottom: 0;">
             </div>
         </div>
 
+        <button type="submit" class="btn-primary" style="padding: 10px 16px; white-space: nowrap; flex-shrink: 0;">
+            <i class="fas fa-search"></i> Cari
+        </button>
+
         @if(($search ?? null) || ($categoryId ?? null))
-            <a href="{{ route('admin.quizzes.import-view') }}" class="btn-primary" style="background: #ef4444; white-space: nowrap; flex-shrink: 0; text-decoration: none;">
+            <a href="{{ route('admin.quizzes.import-view') }}" class="btn-primary" style="background: #ef4444; white-space: nowrap; flex-shrink: 0; text-decoration: none; padding: 10px 16px;">
                 <i class="fas fa-times"></i> Reset
             </a>
         @endif

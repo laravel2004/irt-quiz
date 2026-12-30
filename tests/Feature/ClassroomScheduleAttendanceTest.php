@@ -196,14 +196,16 @@ class ClassroomScheduleAttendanceTest extends TestCase
             ->get(route('admin-sesi.classrooms.attendances.form', [$this->classroom->id, $attendance1->id]))
             ->assertForbidden();
 
-        // 3. Halaman form absensi hanya menampilkan input link_materi (tanpa upload file_materi)
+        // 3. Halaman form absensi hanya menampilkan input screenshoot_zoom & link_materi (tanpa file_materi & link_record_zoom)
         $this->actingAs($this->primaryMentor)
             ->get(route('admin-sesi.classrooms.attendances.form', [$this->classroom->id, $attendance1->id]))
             ->assertOk()
             ->assertSee('name="screenshoot_zoom"', false)
             ->assertSee('name="link_materi"', false)
             ->assertDontSee('name="file_materi"', false)
-            ->assertDontSee('id="fileMateri"', false);
+            ->assertDontSee('id="fileMateri"', false)
+            ->assertDontSee('name="link_record_zoom"', false)
+            ->assertDontSee('id="linkRecordZoom"', false);
 
         // 4. Validasi gagal jika link_materi kosong atau bukan URL valid
         $this->actingAs($this->primaryMentor)
@@ -230,7 +232,7 @@ class ClassroomScheduleAttendanceTest extends TestCase
         $this->assertFalse($attendance1->fresh()->isSubmitted());
         $this->assertEmpty(Storage::disk('public')->files('attendances/materi'));
 
-        // 6. Berhasil submit dengan screenshoot_zoom & link_materi (file_materi yang diselipkan tetap diabaikan)
+        // 6. Berhasil submit dengan screenshoot_zoom & link_materi (file_materi & link_record_zoom yang diselipkan tetap diabaikan)
         $this->actingAs($this->primaryMentor)
             ->post(route('admin-sesi.classrooms.attendances.submit', [$this->classroom->id, $attendance1->id]), [
                 'screenshoot_zoom' => UploadedFile::fake()->image('zoom.png'),
@@ -245,7 +247,7 @@ class ClassroomScheduleAttendanceTest extends TestCase
         $this->assertNotNull($attendance1->screenshoot_zoom);
         $this->assertNull($attendance1->file_materi);
         $this->assertEquals('https://drive.google.com/file/d/example', $attendance1->link_materi);
-        $this->assertEquals('https://zoom.us/rec/example', $attendance1->link_record_zoom);
+        $this->assertNull($attendance1->link_record_zoom);
         Storage::disk('public')->assertExists($attendance1->screenshoot_zoom);
         $this->assertEmpty(Storage::disk('public')->files('attendances/materi'));
 

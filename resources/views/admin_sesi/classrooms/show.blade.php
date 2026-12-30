@@ -227,7 +227,7 @@
     <div class="glass animate-fade-in" style="padding: 28px;">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; flex-wrap: wrap; gap: 12px;">
             <h3 style="font-family: 'Outfit', sans-serif; margin: 0;">Daftar Siswa ({{ number_format($totalStudentsCount) }})</h3>
-            <form id="mentorStudentSearchForm" method="GET" action="{{ route('admin-sesi.classrooms.show', $classroom->id) }}" style="display: flex; gap: 8px; margin: 0;">
+            <form id="mentorStudentSearchForm" method="GET" action="{{ route('admin-sesi.classrooms.show', $classroom->id) }}" style="display: flex; gap: 8px; align-items: center; margin: 0; flex-wrap: wrap;">
                 <input type="text"
                        id="mentorStudentSearchInput"
                        name="student_search"
@@ -235,6 +235,9 @@
                        placeholder="Cari siswa (nama/email/HP)..."
                        value="{{ request('student_search') }}"
                        style="padding: 9px 14px; width: 240px; margin-bottom: 0;">
+                <button type="submit" class="btn-primary" style="padding: 9px 14px; font-size: 0.85rem; flex-shrink: 0; white-space: nowrap;">
+                    <i class="fas fa-search"></i> Cari
+                </button>
                 @if(request('student_search'))
                     <a href="{{ route('admin-sesi.classrooms.show', $classroom->id) }}" class="btn-primary" style="background: #f1f5f9; color: var(--text-primary); border: 1px solid var(--glass-border); text-decoration: none; padding: 9px 14px;">Reset</a>
                 @endif

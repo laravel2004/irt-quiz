@@ -349,7 +349,7 @@ class ClassroomScheduleController extends Controller
      */
     public function edit(Request $request, int $id)
     {
-        $classroom = Classroom::with(['mentors', 'schedule'])->find($id);
+        $classroom = Classroom::with(['mentors', 'schedule.dayMentors'])->find($id);
 
         if (! $classroom) {
             return redirect()->route('admin.classrooms.index')->with('error', 'Classroom tidak ditemukan.');
@@ -357,9 +357,16 @@ class ClassroomScheduleController extends Controller
 
         $schedule = $classroom->schedule;
 
-        // Default mentor_id pada form: mentor pada schedule yang tersimpan, atau fallback ke Mentor Utama (is_priority = true)
+        // Default mentor_id pada form: mentor pada schedule (jika masih terdaftar di kelas), atau fallback ke Mentor Utama
         $primaryMentor = $classroom->mentors->first(fn ($mentor) => (bool) $mentor->pivot->is_priority);
-        $defaultMentorId = $schedule?->mentor_id ?? $primaryMentor?->id;
+        $scheduleMentorStillEnrolled = $schedule?->mentor_id !== null
+            && $classroom->mentors->contains('id', (int) $schedule->mentor_id);
+        $defaultMentorId = $scheduleMentorStillEnrolled
+            ? (int) $schedule->mentor_id
+            : $primaryMentor?->id;
+
+        // Map [day_of_week => mentor_id] dari tabel classroom_schedule_day_mentors
+        $dayMentorsMap = $schedule ? $schedule->dayMentorsMap() : [];
 
         $attendancesQuery = ClassroomAttendance::with(['mentor', 'schedule'])
             ->where('classroom_id', $classroom->id)
@@ -380,12 +387,14 @@ class ClassroomScheduleController extends Controller
             'classroom',
             'schedule',
             'defaultMentorId',
+            'dayMentorsMap',
             'attendances'
         ));
     }
 
     /**
-     * Menyimpan / memperbarui master jadwal (mentor, jam pertemuan, dan hari aktif) di classroom_schedules.
+     * Menyimpan / memperbarui master jadwal (jam pertemuan, hari aktif, dan mentor per hari)
+     * di classroom_schedules & classroom_schedule_day_mentors.
      */
     public function update(Request $request, int $id)
     {
@@ -417,23 +426,42 @@ class ClassroomScheduleController extends Controller
             'is_thursday' => ['nullable', 'boolean'],
             'is_friday' => ['nullable', 'boolean'],
             'is_saturday' => ['nullable', 'boolean'],
+            'day_mentors' => ['nullable', 'array'],
+            'day_mentors.*' => [
+                'nullable',
+                'integer',
+                Rule::exists('classroom_mentor', 'user_id')->where(fn ($q) => $q->where('classroom_id', $classroom->id)),
+            ],
         ], [
             'mentor_id.exists' => 'Default mentor harus merupakan mentor yang terdaftar di classroom ini.',
             'start_time.required_with' => 'Jam mulai wajib diisi jika jam selesai diisi.',
             'start_time.date_format' => 'Format jam mulai harus HH:MM (contoh: 19:00).',
             'end_time.date_format' => 'Format jam selesai harus HH:MM (contoh: 20:30).',
+            'day_mentors.array' => 'Format pilihan mentor per hari tidak valid.',
+            'day_mentors.*.integer' => 'Pilihan mentor per hari tidak valid.',
+            'day_mentors.*.exists' => 'Mentor yang dipilih pada hari aktif harus merupakan mentor yang terdaftar di classroom ini.',
         ]);
 
         $validator->after(function (\Illuminate\Validation\Validator $v) use ($input) {
-            if ($v->errors()->has('start_time') || $v->errors()->has('end_time')) {
-                return;
+            if (! $v->errors()->has('start_time') && ! $v->errors()->has('end_time')) {
+                $startTime = $input['start_time'] ?? null;
+                $endTime = $input['end_time'] ?? null;
+
+                if ($startTime !== null && $endTime !== null && $endTime <= $startTime) {
+                    $v->errors()->add('end_time', 'Jam selesai harus lebih besar dari jam mulai.');
+                }
             }
 
-            $startTime = $input['start_time'] ?? null;
-            $endTime = $input['end_time'] ?? null;
-
-            if ($startTime !== null && $endTime !== null && $endTime <= $startTime) {
-                $v->errors()->add('end_time', 'Jam selesai harus lebih besar dari jam mulai.');
+            // Pastikan key pada day_mentors hanya 0..6 (Minggu..Sabtu)
+            $rawDayMentors = $input['day_mentors'] ?? null;
+            if (is_array($rawDayMentors)) {
+                foreach (array_keys($rawDayMentors) as $dayKey) {
+                    $dayKeyString = (string) $dayKey;
+                    if (! ctype_digit($dayKeyString) || ! array_key_exists((int) $dayKeyString, ClassroomSchedule::DAY_COLUMN_MAP)) {
+                        $v->errors()->add('day_mentors', 'Kode hari pada jadwal mentor tidak valid (harus 0 sampai 6).');
+                        break;
+                    }
+                }
             }
         });
 
@@ -458,10 +486,41 @@ class ClassroomScheduleController extends Controller
             $scheduleData['end_time'] = $input['end_time'] ?? null;
         }
 
-        ClassroomSchedule::updateOrCreate(
-            ['classroom_id' => $classroom->id],
-            $scheduleData
-        );
+        $validatedDayMentors = $validated['day_mentors'] ?? [];
+
+        DB::transaction(function () use ($classroom, $scheduleData, $request, $validatedDayMentors) {
+            $schedule = ClassroomSchedule::updateOrCreate(
+                ['classroom_id' => $classroom->id],
+                $scheduleData
+            );
+
+            // Sinkronisasi mentor per hari pada tabel anak classroom_schedule_day_mentors
+            foreach (ClassroomSchedule::DAY_COLUMN_MAP as $dayOfWeek => $column) {
+                $isDayActive = $request->boolean($column);
+
+                if (! $isDayActive) {
+                    // Hari tidak dicentang -> hapus pemetaan mentor untuk hari ini
+                    $schedule->dayMentors()
+                        ->where('day_of_week', $dayOfWeek)
+                        ->delete();
+                    continue;
+                }
+
+                $selectedDayMentorId = $validatedDayMentors[$dayOfWeek] ?? null;
+
+                if ($selectedDayMentorId !== null && $selectedDayMentorId !== '') {
+                    $schedule->dayMentors()->updateOrCreate(
+                        ['day_of_week' => $dayOfWeek],
+                        ['mentor_id' => (int) $selectedDayMentorId]
+                    );
+                } else {
+                    // Dipilih "-- Otomatis (Mentor Utama) --" -> hapus override spesifik agar dinamis mengikuti fallback
+                    $schedule->dayMentors()
+                        ->where('day_of_week', $dayOfWeek)
+                        ->delete();
+                }
+            }
+        });
 
         return redirect()
             ->route('admin.classrooms.schedule.edit', $classroom->id)
@@ -473,7 +532,7 @@ class ClassroomScheduleController extends Controller
      */
     public function generateToday(int $id, ClassroomAttendanceGeneratorService $generator)
     {
-        $classroom = Classroom::with('schedule')->find($id);
+        $classroom = Classroom::with('schedule.dayMentors')->find($id);
         if (! $classroom || ! $classroom->schedule) {
             return redirect()
                 ->route('admin.classrooms.schedule.edit', $id)

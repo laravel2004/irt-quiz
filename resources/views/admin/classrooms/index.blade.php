@@ -29,6 +29,9 @@
                     <option value="active" {{ request('status') === 'active' ? 'selected' : '' }}>Aktif</option>
                     <option value="inactive" {{ request('status') === 'inactive' ? 'selected' : '' }}>Nonaktif</option>
                 </select>
+                <button type="submit" class="btn-primary" style="padding: 10px 14px; flex-shrink: 0; white-space: nowrap;">
+                    <i class="fas fa-search"></i> Cari
+                </button>
                 @if(request('search') || request('status'))
                     <a href="{{ route('admin.classrooms.index') }}" class="btn-primary" style="background: #f1f5f9; color: var(--text-primary); border: 1px solid var(--glass-border); text-decoration: none; padding: 10px 14px;">
                         Reset

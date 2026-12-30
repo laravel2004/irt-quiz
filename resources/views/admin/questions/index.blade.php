@@ -11,7 +11,7 @@
             <p style="color: var(--text-secondary); font-size: 0.9rem;">Kelola pertanyaan ujian untuk berbagai kategori.</p>
         </div>
         <div class="flex-stack-mobile" style="display: flex; gap: 16px; align-items: center; flex-wrap: wrap;">
-            <form method="GET" action="{{ route('admin.questions.index') }}" style="display: flex; gap: 12px; align-items: center; margin: 0; flex-wrap: wrap;">
+            <form method="GET" action="{{ route('admin.questions.index') }}" style="display: flex; gap: 10px; align-items: center; margin: 0; flex-wrap: wrap;">
                 <select name="category_id" class="form-input" onchange="this.form.submit()" style="width: 220px; margin-bottom: 0; color: #000;">
                     <option value="">Semua Mata Pelajaran</option>
                     @foreach($categories as $category)
@@ -21,13 +21,17 @@
                     @endforeach
                 </select>
 
-                <div style="position: relative; width: 300px;">
+                <div style="position: relative; width: 260px;">
                     <i class="fas fa-search" style="position: absolute; left: 16px; top: 50%; transform: translateY(-50%); color: var(--text-secondary);"></i>
-                    <input type="text" name="search" id="searchInput" class="form-input" placeholder="Cari soal (tekan enter)..." value="{{ $filters['search'] ?? '' }}" style="padding-left: 44px; margin-bottom: 0;">
+                    <input type="text" name="search" id="searchInput" class="form-input" placeholder="Cari soal..." value="{{ $filters['search'] ?? '' }}" style="padding-left: 44px; margin-bottom: 0;">
                 </div>
 
+                <button type="submit" class="btn-primary" style="padding: 10px 14px; flex-shrink: 0; white-space: nowrap;">
+                    <i class="fas fa-search"></i> Cari
+                </button>
+
                 @if(($filters['category_id'] ?? null) || ($filters['search'] ?? null))
-                    <a href="{{ route('admin.questions.index') }}" class="form-input" style="width: auto; margin-bottom: 0; text-decoration: none; display: inline-flex; align-items: center; justify-content: center; padding: 0 16px; white-space: nowrap;">
+                    <a href="{{ route('admin.questions.index') }}" class="btn-primary" style="background: #f1f5f9; color: var(--text-primary); border: 1px solid var(--glass-border); text-decoration: none; padding: 10px 14px; white-space: nowrap;">
                         Reset
                     </a>
                 @endif

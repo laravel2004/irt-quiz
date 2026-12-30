@@ -158,8 +158,7 @@ class ClassroomController extends Controller
      * Memproses submit Form Absensi Mentor.
      * - meeting_date diambil otomatis dari record database (tidak dari input user)
      * - screenshoot_zoom wajib diupload
-     * - link_materi wajib diisi (URL valid); upload file_materi tidak digunakan pada form mentor
-     * - link_record_zoom opsional
+     * - link_materi wajib diisi (URL valid); upload file_materi & link_record_zoom tidak digunakan pada form mentor (diisi oleh admin)
      */
     public function submitAttendance(Request $request, int $classroomId, int $attendanceId)
     {
@@ -196,14 +195,12 @@ class ClassroomController extends Controller
         $validated = $request->validate([
             'screenshoot_zoom' => ['required', 'file', 'image', 'mimes:jpg,jpeg,png,webp', 'max:5120'],
             'link_materi' => ['required', 'string', 'max:2048', 'url'],
-            'link_record_zoom' => ['nullable', 'string', 'max:2048', 'url'],
         ], [
             'screenshoot_zoom.required' => 'Screenshot Zoom wajib diupload.',
             'screenshoot_zoom.image' => 'Screenshot Zoom harus berupa file gambar (JPG, PNG, WEBP).',
             'screenshoot_zoom.max' => 'Ukuran Screenshot Zoom maksimal 5 MB.',
             'link_materi.required' => 'Link Materi wajib diisi.',
             'link_materi.url' => 'Link Materi harus berupa URL yang valid (misal: https://...).',
-            'link_record_zoom.url' => 'Link Record Zoom harus berupa URL yang valid (misal: https://...).',
         ]);
 
         $zoomPath = $request->file('screenshoot_zoom')->store('attendances/zoom', 'public');
@@ -212,7 +209,6 @@ class ClassroomController extends Controller
             'screenshoot_zoom' => $zoomPath,
             'file_materi' => null,
             'link_materi' => $validated['link_materi'],
-            'link_record_zoom' => $validated['link_record_zoom'] ?? null,
             'submitted_at' => now('Asia/Jakarta'),
         ]);
 

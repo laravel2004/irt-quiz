@@ -12,10 +12,10 @@
 
     @include('admin.quiz_settings._tabs')
 
-    <form method="GET" action="{{ route('admin.quiz-logs.index') }}" style="display:flex; gap:12px; margin-bottom:24px; flex-wrap:wrap; width:100%;">
+    <form method="GET" action="{{ route('admin.quiz-logs.index') }}" style="display:flex; gap:12px; align-items:center; margin-bottom:24px; flex-wrap:wrap; width:100%;">
         <div style="display:flex; gap:12px; flex:1; min-width:300px; flex-wrap:wrap;">
             <input type="text" name="search" placeholder="Cari nama/email..." value="{{ $search }}" class="form-input" style="flex:1; min-width:150px; margin-bottom:0;">
-            <select name="jenjang" class="form-input" style="flex:1; min-width:120px; margin-bottom:0;">
+            <select name="jenjang" class="form-input" style="flex:1; min-width:120px; margin-bottom:0;" onchange="this.form.submit()">
                 <option value="">Semua Jenjang</option>
                 <option value="SD" {{ $jenjang === 'SD' ? 'selected' : '' }}>SD</option>
                 <option value="SMP" {{ $jenjang === 'SMP' ? 'selected' : '' }}>SMP</option>
@@ -29,8 +29,11 @@
             </select>
             <input type="date" name="date" class="form-input" value="{{ $date }}" onchange="this.form.submit()" style="flex:1; min-width:150px; margin-bottom:0;">
         </div>
+        <button type="submit" class="btn-primary" style="padding: 10px 16px; white-space: nowrap; flex-shrink: 0;">
+            <i class="fas fa-search"></i> Cari
+        </button>
         @if($search || $status || $date || $jenjang)
-            <a href="{{ route('admin.quiz-logs.index') }}" class="btn-primary" style="background:#ef4444; white-space:nowrap; flex-shrink:0; text-decoration:none;">
+            <a href="{{ route('admin.quiz-logs.index') }}" class="btn-primary" style="background:#ef4444; white-space:nowrap; flex-shrink:0; text-decoration:none; padding: 10px 16px;">
                 <i class="fas fa-times"></i> Reset
             </a>
         @endif

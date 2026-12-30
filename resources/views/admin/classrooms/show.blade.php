@@ -72,7 +72,7 @@
         </div>
 
         <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
-            <form id="enrolledMentorSearchForm" method="GET" action="{{ route('admin.classrooms.show', $classroom->id) }}" style="display: flex; gap: 8px; align-items: center; margin: 0;">
+            <form id="enrolledMentorSearchForm" method="GET" action="{{ route('admin.classrooms.show', $classroom->id) }}" style="display: flex; gap: 8px; align-items: center; margin: 0; flex-wrap: wrap;">
                 @if(request('student_search'))
                     <input type="hidden" name="student_search" value="{{ request('student_search') }}">
                 @endif
@@ -89,6 +89,9 @@
                            placeholder="Cari mentor di kelas..."
                            style="padding: 9px 12px 9px 34px; margin-bottom: 0; font-size: 0.88rem;">
                 </div>
+                <button type="submit" class="btn-primary" style="padding: 9px 14px; font-size: 0.85rem; flex-shrink: 0; white-space: nowrap;">
+                    <i class="fas fa-search"></i> Cari
+                </button>
                 @if(request('mentor_search'))
                     <a href="{{ route('admin.classrooms.show', array_filter(['id' => $classroom->id, 'student_search' => request('student_search'), 'student_page' => request('student_page')])) }}"
                        class="btn-primary"
@@ -209,7 +212,7 @@
         </div>
 
         <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
-            <form id="enrolledStudentSearchForm" method="GET" action="{{ route('admin.classrooms.show', $classroom->id) }}" style="display: flex; gap: 8px; align-items: center; margin: 0;">
+            <form id="enrolledStudentSearchForm" method="GET" action="{{ route('admin.classrooms.show', $classroom->id) }}" style="display: flex; gap: 8px; align-items: center; margin: 0; flex-wrap: wrap;">
                 @if(request('mentor_search'))
                     <input type="hidden" name="mentor_search" value="{{ request('mentor_search') }}">
                 @endif
@@ -226,6 +229,9 @@
                            placeholder="Cari siswa (nama/email/HP)..."
                            style="padding: 9px 12px 9px 34px; margin-bottom: 0; font-size: 0.88rem;">
                 </div>
+                <button type="submit" class="btn-primary" style="padding: 9px 14px; font-size: 0.85rem; flex-shrink: 0; white-space: nowrap;">
+                    <i class="fas fa-search"></i> Cari
+                </button>
                 @if(request('student_search'))
                     <a href="{{ route('admin.classrooms.show', array_filter(['id' => $classroom->id, 'mentor_search' => request('mentor_search'), 'mentor_page' => request('mentor_page')])) }}"
                        class="btn-primary"

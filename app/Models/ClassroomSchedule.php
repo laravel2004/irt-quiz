@@ -165,8 +165,61 @@ class ClassroomSchedule extends Model
         return $this->belongsTo(User::class, 'mentor_id');
     }
 
+    public function dayMentors(): HasMany
+    {
+        return $this->hasMany(ClassroomScheduleDayMentor::class, 'schedule_id');
+    }
+
     public function attendances(): HasMany
     {
         return $this->hasMany(ClassroomAttendance::class, 'schedule_id');
+    }
+
+    /**
+     * Mengembalikan mentor_id yang terdaftar pada hari tertentu (0 = Minggu .. 6 = Sabtu),
+     * atau null jika belum diatur secara spesifik pada hari tersebut.
+     */
+    public function mentorIdForDay(int $dayOfWeek): ?int
+    {
+        if ($this->relationLoaded('dayMentors')) {
+            $record = $this->dayMentors->firstWhere('day_of_week', $dayOfWeek);
+
+            return $record?->mentor_id !== null ? (int) $record->mentor_id : null;
+        }
+
+        $mentorId = $this->dayMentors()
+            ->where('day_of_week', $dayOfWeek)
+            ->value('mentor_id');
+
+        return $mentorId !== null ? (int) $mentorId : null;
+    }
+
+    /**
+     * Mengembalikan mentor_id yang terdaftar untuk tanggal tertentu berdasarkan dayOfWeek-nya.
+     */
+    public function mentorIdForDate(CarbonInterface $date): ?int
+    {
+        return $this->mentorIdForDay($date->dayOfWeek);
+    }
+
+    /**
+     * Mengembalikan peta [day_of_week => mentor_id] untuk memudahkan rendering form Blade.
+     *
+     * @return array<int, int>
+     */
+    public function dayMentorsMap(): array
+    {
+        $collection = $this->relationLoaded('dayMentors')
+            ? $this->dayMentors
+            : $this->dayMentors()->get();
+
+        $map = [];
+        foreach ($collection as $item) {
+            if ($item->mentor_id !== null) {
+                $map[(int) $item->day_of_week] = (int) $item->mentor_id;
+            }
+        }
+
+        return $map;
     }
 }

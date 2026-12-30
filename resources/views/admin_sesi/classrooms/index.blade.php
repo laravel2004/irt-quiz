@@ -26,6 +26,9 @@
                     <i class="fas fa-search" style="position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: var(--text-secondary);"></i>
                     <input type="text" name="search" class="form-input" placeholder="Cari classroom..." value="{{ request('search') }}" style="padding-left: 36px; margin-bottom: 0;">
                 </div>
+                <button type="submit" class="btn-primary" style="padding: 10px 14px; flex-shrink: 0; white-space: nowrap;">
+                    <i class="fas fa-search"></i> Cari
+                </button>
                 @if(request('search'))
                     <a href="{{ route('admin-sesi.classrooms.index') }}" class="btn-primary" style="background: #f1f5f9; color: var(--text-primary); border: 1px solid var(--glass-border); text-decoration: none; padding: 10px 14px;">Reset</a>
                 @endif

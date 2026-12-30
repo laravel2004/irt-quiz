@@ -458,11 +458,29 @@ class ClassroomController extends Controller
             $classroom->mentors()->sync($mentorSyncData);
             $classroom->students()->sync($studentIds);
 
-            if ($hasTimeFields) {
-                $existingSchedule = $classroom->schedule()->first();
+            $existingSchedule = $classroom->schedule()->first();
 
+            if ($existingSchedule) {
+                // Bersihkan pemetaan mentor per-hari untuk mentor yang sudah dihapus dari classroom ini
+                if (empty($mentorIds)) {
+                    $existingSchedule->dayMentors()->delete();
+                } else {
+                    $existingSchedule->dayMentors()
+                        ->whereNotIn('mentor_id', $mentorIds)
+                        ->delete();
+                }
+
+                // Jika default mentor_id pada schedule tidak lagi terdaftar di classroom, sesuaikan ke priorityMentorId
+                if ($existingSchedule->mentor_id !== null && ! in_array((int) $existingSchedule->mentor_id, $mentorIds, true)) {
+                    $existingSchedule->update([
+                        'mentor_id' => $priorityMentorId,
+                    ]);
+                }
+            }
+
+            if ($hasTimeFields) {
                 if ($existingSchedule) {
-                    // Hanya perbarui jam; jangan menimpa mentor_id maupun flag hari aktif (is_sunday..is_saturday)
+                    // Hanya perbarui jam; jangan menimpa mentor_id yang masih terdaftar maupun flag hari aktif
                     $existingSchedule->update([
                         'start_time' => $startTime,
                         'end_time' => $endTime,
@@ -605,7 +623,8 @@ class ClassroomController extends Controller
     }
 
     /**
-     * Menghapus mentor dari classroom (detach dari tabel classroom_mentor).
+     * Menghapus mentor dari classroom (detach dari tabel classroom_mentor)
+     * beserta pemetaan mentor per-hari pada classroom_schedule_day_mentors.
      */
     public function removeMentor(int $id, int $userId)
     {
@@ -614,7 +633,27 @@ class ClassroomController extends Controller
             return $this->errorResponse('Classroom tidak ditemukan.', 404);
         }
 
-        $detached = $classroom->mentors()->detach($userId);
+        $detached = DB::transaction(function () use ($classroom, $userId): int {
+            $count = $classroom->mentors()->detach($userId);
+
+            if ($count > 0) {
+                $schedule = $classroom->schedule()->first();
+                if ($schedule) {
+                    $schedule->dayMentors()
+                        ->where('mentor_id', $userId)
+                        ->delete();
+
+                    if ((int) $schedule->mentor_id === (int) $userId) {
+                        $schedule->update([
+                            'mentor_id' => $classroom->priorityMentors()->value('users.id'),
+                        ]);
+                    }
+                }
+            }
+
+            return $count;
+        });
+
         if ($detached === 0) {
             return $this->errorResponse('Mentor tidak terdaftar di classroom ini.', 404);
         }

@@ -79,16 +79,6 @@
                     </div>
                 </div>
 
-                <div class="form-group">
-                    <label for="linkRecordZoom">Link Record Zoom <span style="font-size: 0.78rem; color: var(--text-secondary);">(Opsional)</span></label>
-                    <input type="url"
-                           id="linkRecordZoom"
-                           name="link_record_zoom"
-                           class="form-input"
-                           value="{{ old('link_record_zoom') }}"
-                           placeholder="https://zoom.us/rec/...">
-                </div>
-
                 <div style="display: flex; justify-content: flex-end; gap: 12px; margin-top: 24px;">
                     <a href="{{ route('admin-sesi.classrooms.show', $classroom->id) }}" class="btn-primary" style="background: #ffffff; border: 1px solid var(--glass-border); color: var(--text-secondary); text-decoration: none;">
                         Batal

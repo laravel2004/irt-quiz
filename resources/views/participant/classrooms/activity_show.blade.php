@@ -77,7 +77,7 @@
                     <i class="fas fa-video"></i>
                 </div>
                 <h3 style="font-family: 'Outfit', sans-serif; font-size: 1.25rem; margin: 0 0 6px; color: #0f172a;">
-                    Link Zoom Meeting
+                    Rekaman Zoom Pertemuan
                 </h3>
                 <p style="color: var(--text-secondary); font-size: 0.9rem; margin: 0; line-height: 1.5;">
                     Tonton kembali rekaman Zoom meeting pada pertemuan ini kapan saja.
@@ -91,11 +91,11 @@
                        rel="noopener noreferrer"
                        class="btn-primary"
                        style="background: #2563eb; width: 100%; text-decoration: none;">
-                        <i class="fas fa-play-circle"></i> Buka Link Zoom Meeting
+                        <i class="fas fa-play-circle"></i> Tonton Rekaman Pertemuan
                     </a>
                 @else
                     <div style="padding: 12px 14px; border-radius: 10px; background: #f1f5f9; color: var(--text-secondary); font-size: 0.86rem; text-align: center;">
-                        Link rekaman Zoom belum tersedia untuk pertemuan ini.
+                        Rekaman Zoom belum tersedia untuk pertemuan ini.
                     </div>
                 @endif
             </div>

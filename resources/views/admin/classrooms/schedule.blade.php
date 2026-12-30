@@ -52,29 +52,12 @@
         @endif
     </div>
     <p style="color: var(--text-secondary); font-size: 0.9rem; margin-bottom: 24px;">
-        Sistem akan men-generate transaksi absensi otomatis setiap hari pukul <strong>00:00 WIB</strong> hanya untuk hari yang dicentang aktif.
+        Sistem akan men-generate transaksi absensi otomatis setiap hari pukul <strong>00:00 WIB</strong> hanya untuk hari yang dicentang aktif, dengan mentor bertugas sesuai pilihan pada masing-masing hari.
     </p>
 
     <form action="{{ route('admin.classrooms.schedule.update', $classroom->id) }}" method="POST">
         @csrf
         @method('PUT')
-
-        <div class="form-group">
-            <label for="mentorIdSelect">Default Mentor (By default: Mentor Utama)</label>
-            <select id="mentorIdSelect" name="mentor_id" class="form-input">
-                <option value="">-- Belum ditentukan / Ikuti Mentor Utama --</option>
-                @foreach($classroom->mentors as $mentor)
-                    <option value="{{ $mentor->id }}" {{ (string) old('mentor_id', $defaultMentorId) === (string) $mentor->id ? 'selected' : '' }}>
-                        {{ $mentor->name }} ({{ $mentor->email }}){{ $mentor->pivot->is_priority ? ' ★ Mentor Utama' : '' }}
-                    </option>
-                @endforeach
-            </select>
-            @if($classroom->mentors->isEmpty())
-                <small style="color: #b45309; display: block; margin-top: 6px;">
-                    <i class="fas fa-info-circle"></i> Belum ada mentor yang terdaftar pada classroom ini. Tambahkan mentor terlebih dahulu di halaman Detail Classroom.
-                </small>
-            @endif
-        </div>
 
         <div class="form-group">
             <label style="margin-bottom: 8px; display: block;">
@@ -113,22 +96,83 @@
         </div>
 
         <div class="form-group">
-            <label style="margin-bottom: 12px;">Hari Pertemuan Aktif</label>
+            <label style="margin-bottom: 4px; display: block;">Hari Pertemuan Aktif &amp; Mentor Bertugas</label>
+            <small style="color: var(--text-secondary); display: block; margin-bottom: 12px; font-size: 0.82rem;">
+                Centang hari pertemuan yang aktif. Dropdown pemilihan mentor hanya muncul pada hari yang dicentang.
+            </small>
+
+            @if($classroom->mentors->isEmpty())
+                <div style="padding: 12px 14px; border-radius: 10px; background: rgba(245, 158, 11, 0.1); border: 1px solid rgba(245, 158, 11, 0.3); color: #b45309; font-size: 0.85rem; margin-bottom: 14px;">
+                    <i class="fas fa-info-circle" style="margin-right: 6px;"></i>
+                    Belum ada mentor yang terdaftar pada classroom ini. Tambahkan mentor terlebih dahulu di halaman <strong>Detail Classroom</strong>.
+                </div>
+            @endif
+
             @php
-                $days = \App\Models\ClassroomSchedule::DAY_LABELS;
+                $dayColumnMap = \App\Models\ClassroomSchedule::DAY_COLUMN_MAP;
+                $dayLabels = \App\Models\ClassroomSchedule::DAY_LABELS;
             @endphp
-            <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(145px, 1fr)); gap: 12px;">
-                @foreach($days as $column => $label)
+
+            <div class="schedule-days-list">
+                @foreach($dayColumnMap as $dayOfWeek => $column)
                     @php
-                        $checked = old($column, $schedule?->{$column} ?? false);
+                        $label = $dayLabels[$column];
+                        $isChecked = filter_var(old($column, $schedule?->{$column} ?? false), FILTER_VALIDATE_BOOLEAN);
+                        $savedDayMentorId = $dayMentorsMap[$dayOfWeek] ?? null;
+                        $fallbackDayMentorId = $isChecked ? ($savedDayMentorId ?? $defaultMentorId) : null;
+                        $selectedMentorId = old("day_mentors.{$dayOfWeek}", $fallbackDayMentorId);
                     @endphp
-                    <label style="display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--glass-border); background: #f8fafc; cursor: pointer; margin-bottom: 0;">
-                        <input type="hidden" name="{{ $column }}" value="0">
-                        <input type="checkbox" name="{{ $column }}" value="1" {{ $checked ? 'checked' : '' }} style="width: 18px; height: 18px; cursor: pointer;">
-                        <span style="font-weight: 600; color: var(--text-primary);">{{ $label }}</span>
-                    </label>
+
+                    <div class="schedule-day-item">
+                        <div class="schedule-day-row {{ $isChecked ? 'is-active' : '' }}" data-day-row="{{ $dayOfWeek }}">
+                            <label class="schedule-day-toggle" for="day-checkbox-{{ $dayOfWeek }}">
+                                <input type="hidden" name="{{ $column }}" value="0">
+                                <input type="checkbox"
+                                       id="day-checkbox-{{ $dayOfWeek }}"
+                                       class="schedule-day-checkbox"
+                                       name="{{ $column }}"
+                                       value="1"
+                                       data-day="{{ $dayOfWeek }}"
+                                       {{ $isChecked ? 'checked' : '' }}>
+                                <span class="schedule-day-label">{{ $label }}</span>
+                            </label>
+
+                            <div id="day-mentor-wrap-{{ $dayOfWeek }}"
+                                 class="schedule-day-mentor-wrap"
+                                 style="display: {{ $isChecked ? 'flex' : 'none' }};">
+                                @if($classroom->mentors->isNotEmpty())
+                                    <label for="day-mentor-select-{{ $dayOfWeek }}" class="schedule-day-mentor-label">
+                                        Mentor:
+                                    </label>
+                                    <select id="day-mentor-select-{{ $dayOfWeek }}"
+                                            name="day_mentors[{{ $dayOfWeek }}]"
+                                            class="form-input schedule-day-mentor-select"
+                                            {{ $isChecked ? '' : 'disabled' }}>
+                                        <option value="">-- Otomatis (Mentor Utama) --</option>
+                                        @foreach($classroom->mentors as $mentor)
+                                            <option value="{{ $mentor->id }}" {{ (string) $selectedMentorId === (string) $mentor->id ? 'selected' : '' }}>
+                                                {{ $mentor->name }} ({{ $mentor->email }}){{ $mentor->pivot->is_priority ? ' ★ Mentor Utama' : '' }}
+                                            </option>
+                                        @endforeach
+                                    </select>
+                                @else
+                                    <span style="font-size: 0.82rem; color: #b45309;">
+                                        <i class="fas fa-user-slash" style="margin-right: 4px;"></i>Belum ada mentor terdaftar
+                                    </span>
+                                @endif
+                            </div>
+                        </div>
+
+                        @error("day_mentors.{$dayOfWeek}")
+                            <small style="color: #ef4444; display: block; margin-top: 4px; padding-left: 4px;">{{ $message }}</small>
+                        @enderror
+                    </div>
                 @endforeach
             </div>
+
+            @error('day_mentors')
+                <small style="color: #ef4444; display: block; margin-top: 6px;">{{ $message }}</small>
+            @enderror
         </div>
 
         <div style="display: flex; justify-content: flex-end; margin-top: 24px;">
@@ -275,6 +319,66 @@
 </div>
 
 <style>
+    .schedule-days-list {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+    }
+    .schedule-day-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        padding: 12px 16px;
+        border-radius: 10px;
+        border: 1px solid var(--glass-border);
+        background: #f8fafc;
+        min-height: 58px;
+        transition: border-color 0.2s ease, background-color 0.2s ease;
+    }
+    .schedule-day-row.is-active {
+        border-color: rgba(37, 99, 235, 0.35);
+        background: #eff6ff;
+    }
+    .schedule-day-toggle {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        cursor: pointer;
+        margin-bottom: 0;
+        flex-shrink: 0;
+        min-width: 130px;
+    }
+    .schedule-day-checkbox {
+        width: 18px;
+        height: 18px;
+        cursor: pointer;
+        flex-shrink: 0;
+    }
+    .schedule-day-label {
+        font-weight: 600;
+        color: var(--text-primary);
+    }
+    .schedule-day-mentor-wrap {
+        align-items: center;
+        gap: 10px;
+        flex: 1;
+        max-width: 460px;
+        justify-content: flex-end;
+    }
+    .schedule-day-mentor-label {
+        font-size: 0.84rem;
+        font-weight: 600;
+        color: var(--text-secondary);
+        margin-bottom: 0;
+        white-space: nowrap;
+    }
+    .schedule-day-mentor-select {
+        margin-bottom: 0;
+        padding: 8px 12px;
+        font-size: 0.88rem;
+        background: #ffffff;
+    }
     .classroom-pagination .pagination { display: flex !important; gap: 6px !important; list-style: none !important; padding: 0 !important; margin: 0 !important; align-items: center !important; justify-content: center !important; flex-wrap: wrap !important; }
     .classroom-pagination .page-item .page-link { min-width: 36px !important; height: 36px !important; padding: 0 10px !important; display: flex !important; align-items: center !important; justify-content: center !important; background: #f8fafc !important; border: 1px solid var(--glass-border) !important; border-radius: 10px !important; color: var(--text-secondary) !important; text-decoration: none !important; font-weight: 600 !important; font-size: 0.85rem !important; }
     .classroom-pagination .page-item.active .page-link { background: var(--accent) !important; border-color: var(--accent) !important; color: #ffffff !important; }
@@ -285,6 +389,15 @@
         .schedule-time-grid {
             grid-template-columns: 1fr !important;
         }
+        .schedule-day-row {
+            flex-direction: column;
+            align-items: stretch;
+            gap: 10px;
+        }
+        .schedule-day-mentor-wrap {
+            max-width: 100%;
+            justify-content: flex-start;
+        }
     }
 </style>
 @endsection
@@ -293,6 +406,40 @@
 <script>
     const csrfToken = document.querySelector('meta[name="csrf-token"]').getAttribute('content');
     const classroomId = {{ $classroom->id }};
+    const defaultMentorId = @json($defaultMentorId ? (string) $defaultMentorId : '');
+
+    function syncDayMentorRow(checkbox, isUserInteraction = false) {
+        const day = checkbox.dataset.day;
+        const row = checkbox.closest('.schedule-day-row');
+        const wrap = document.getElementById(`day-mentor-wrap-${day}`);
+        const select = document.getElementById(`day-mentor-select-${day}`);
+        const isChecked = checkbox.checked;
+
+        if (row) {
+            row.classList.toggle('is-active', isChecked);
+        }
+
+        if (wrap) {
+            wrap.style.display = isChecked ? 'flex' : 'none';
+        }
+
+        if (select) {
+            select.disabled = !isChecked;
+
+            // Saat user baru mencentang hari dan dropdown belum punya nilai, otomatis pilih default/Mentor Utama jika ada
+            if (isChecked && isUserInteraction && !select.value && defaultMentorId) {
+                const hasDefaultOption = Array.from(select.options).some(opt => opt.value === defaultMentorId);
+                if (hasDefaultOption) {
+                    select.value = defaultMentorId;
+                }
+            }
+        }
+    }
+
+    document.querySelectorAll('.schedule-day-checkbox').forEach(checkbox => {
+        syncDayMentorRow(checkbox, false);
+        checkbox.addEventListener('change', () => syncDayMentorRow(checkbox, true));
+    });
 
     function updateAttendanceMentor(attendanceId) {
         const selectEl = document.getElementById(`mentor-select-${attendanceId}`);
