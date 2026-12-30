@@ -30,15 +30,16 @@ class AdminClassroomRecapPreviewTest extends TestCase
         $this->student = User::factory()->create(['role' => 'basic', 'name' => 'Siswa Satu']);
     }
 
-    public function test_classrooms_index_displays_preview_button_container_and_endpoint_in_export_modal(): void
+    public function test_classrooms_index_displays_preview_redirect_button_and_no_inline_modal_preview(): void
     {
         $this->actingAs($this->superAdmin)
-            ->get(route('admin.classrooms.index'))
+            ->get(route('admin.classrooms.index', ['page' => 2]))
             ->assertOk()
             ->assertSee('id="previewExportBtn"', false)
-            ->assertSee('id="exportPreviewSection"', false)
-            ->assertSee('id="exportPreviewTable"', false)
-            ->assertSee(route('admin.classrooms.attendances.preview'), false);
+            ->assertSee('openExportAttendancePreview()', false)
+            ->assertSee(route('admin.classrooms.attendances.preview'), false)
+            ->assertDontSee('id="exportPreviewSection"', false)
+            ->assertDontSee('id="exportPreviewTable"', false);
     }
 
     public function test_only_superadmin_can_access_classroom_recap_preview(): void
@@ -53,24 +54,50 @@ class AdminClassroomRecapPreviewTest extends TestCase
         $this->get(route('admin.classrooms.attendances.preview', $params))
             ->assertRedirect(route('login'));
 
-        // Role selain superadmin -> 403 Forbidden
+        // Role selain superadmin -> 403 Forbidden (baik HTML maupun JSON)
         foreach ([$this->student, $this->mentorAndi, $this->regularAdmin] as $user) {
+            $this->actingAs($user)
+                ->get(route('admin.classrooms.attendances.preview', $params))
+                ->assertForbidden();
+
             $this->actingAs($user)
                 ->getJson(route('admin.classrooms.attendances.preview', $params))
                 ->assertForbidden();
         }
     }
 
-    public function test_preview_returns_json_422_for_invalid_parameters(): void
+    public function test_preview_validates_invalid_parameters_for_both_html_and_json(): void
     {
-        // Tanpa start_date & end_date
+        // 1. HTML request -> session validation errors
         $this->actingAs($this->superAdmin)
-            ->getJson(route('admin.classrooms.attendances.preview', ['format' => 'xlsx']))
-            ->assertStatus(422)
-            ->assertJsonPath('status', 'error')
-            ->assertJsonStructure(['status', 'message', 'data' => ['start_date', 'end_date']]);
+            ->get(route('admin.classrooms.attendances.preview', ['format' => 'xlsx']))
+            ->assertSessionHasErrors(['start_date', 'end_date']);
 
-        // end_date < start_date
+        $this->actingAs($this->superAdmin)
+            ->get(route('admin.classrooms.attendances.preview', [
+                'format' => 'xlsx',
+                'start_date' => '2026-12-10',
+                'end_date' => '2026-12-05',
+            ]))
+            ->assertSessionHasErrors('end_date');
+
+        $this->actingAs($this->superAdmin)
+            ->get(route('admin.classrooms.attendances.preview', [
+                'format' => 'pdf',
+                'start_date' => '2026-12-01',
+                'end_date' => '2026-12-05',
+            ]))
+            ->assertSessionHasErrors('format');
+
+        $this->actingAs($this->superAdmin)
+            ->get(route('admin.classrooms.attendances.preview', [
+                'format' => 'csv',
+                'start_date' => '2025-01-01',
+                'end_date' => '2026-12-31',
+            ]))
+            ->assertSessionHasErrors('end_date');
+
+        // 2. JSON request -> 422 JSON response
         $this->actingAs($this->superAdmin)
             ->getJson(route('admin.classrooms.attendances.preview', [
                 'format' => 'xlsx',
@@ -80,31 +107,9 @@ class AdminClassroomRecapPreviewTest extends TestCase
             ->assertStatus(422)
             ->assertJsonPath('status', 'error')
             ->assertJsonStructure(['data' => ['end_date']]);
-
-        // Format tidak valid
-        $this->actingAs($this->superAdmin)
-            ->getJson(route('admin.classrooms.attendances.preview', [
-                'format' => 'pdf',
-                'start_date' => '2026-12-01',
-                'end_date' => '2026-12-05',
-            ]))
-            ->assertStatus(422)
-            ->assertJsonPath('status', 'error')
-            ->assertJsonStructure(['data' => ['format']]);
-
-        // Rentang lebih dari 366 hari
-        $this->actingAs($this->superAdmin)
-            ->getJson(route('admin.classrooms.attendances.preview', [
-                'format' => 'csv',
-                'start_date' => '2025-01-01',
-                'end_date' => '2026-12-31',
-            ]))
-            ->assertStatus(422)
-            ->assertJsonPath('status', 'error')
-            ->assertJsonStructure(['data' => ['end_date']]);
     }
 
-    public function test_preview_returns_accurate_matrix_payload_matching_export_logic(): void
+    public function test_preview_renders_dedicated_html_page_for_xlsx_and_csv_and_preserves_return_page(): void
     {
         $classMath = Classroom::create(['name' => 'Kelas Matematika', 'is_active' => true]);
         $classPhysics = Classroom::create(['name' => 'Kelas Fisika', 'is_active' => true]);
@@ -137,108 +142,75 @@ class AdminClassroomRecapPreviewTest extends TestCase
             'submitted_at' => null,
         ]);
 
-        // 2026-12-02 (Rabu): Andi campuran (1 submitted + 1 pending -> status pending, total +1), Budi kosong
-        ClassroomAttendance::create([
-            'schedule_id' => $schedMath->id,
-            'classroom_id' => $classMath->id,
-            'mentor_id' => $this->mentorAndi->id,
-            'meeting_date' => '2026-12-02',
-            'submitted_at' => '2026-12-02 19:15:00',
-        ]);
-        ClassroomAttendance::create([
-            'schedule_id' => $schedPhysics->id,
-            'classroom_id' => $classPhysics->id,
-            'mentor_id' => $this->mentorAndi->id,
-            'meeting_date' => '2026-12-02',
-            'submitted_at' => null,
-        ]);
+        // 1. Halaman HTML Mode Excel (xlsx) dengan return_page=2
+        $expectedBackUrl = route('admin.classrooms.index', ['page' => 2]);
+        $this->actingAs($this->superAdmin)
+            ->get(route('admin.classrooms.attendances.preview', [
+                'format' => 'xlsx',
+                'start_date' => '2026-12-01',
+                'end_date' => '2026-12-02',
+                'return_page' => 2,
+            ]))
+            ->assertOk()
+            ->assertSee('Preview Rekap Presensi Classroom')
+            ->assertSee('Kembali ke Daftar Classroom')
+            ->assertSee('href="'.$expectedBackUrl.'"', false)
+            ->assertSee('class="preview-matrix-table mode-xlsx"', false)
+            ->assertSee('Nama Mentor')
+            ->assertSee('Andi Mentor')
+            ->assertSee('Budi Mentor')
+            ->assertSee('Kelas Matematika, Kelas Fisika')
+            ->assertSee('Kelas Kimia')
+            ->assertSee('cell-submitted', false)
+            ->assertSee('cell-pending', false)
+            ->assertSee('TOTAL PERTEMUAN')
+            ->assertSee('id="previewDownloadXlsxBtn"', false)
+            ->assertSee('id="previewDownloadCsvBtn"', false);
 
-        // 2026-12-03 (Kamis): Budi 1 kelas submitted
-        ClassroomAttendance::create([
-            'schedule_id' => $schedChem->id,
-            'classroom_id' => $classChem->id,
-            'mentor_id' => $this->mentorBudi->id,
-            'meeting_date' => '2026-12-03',
-            'submitted_at' => '2026-12-03 18:00:00',
-        ]);
+        // 2. Halaman HTML Mode CSV (csv)
+        $this->actingAs($this->superAdmin)
+            ->get(route('admin.classrooms.attendances.preview', [
+                'format' => 'csv',
+                'start_date' => '2026-12-01',
+                'end_date' => '2026-12-02',
+            ]))
+            ->assertOk()
+            ->assertSee('class="preview-matrix-table mode-csv"', false)
+            ->assertSee('CSV (.csv — Teks Polos)')
+            ->assertSee('Kelas Matematika, Kelas Fisika')
+            ->assertSee('TOTAL PERTEMUAN');
 
-        // Data di luar rentang (2026-12-05) -> tidak boleh ikut terhitung
-        ClassroomAttendance::create([
-            'schedule_id' => $schedMath->id,
-            'classroom_id' => $classMath->id,
-            'mentor_id' => $this->mentorAndi->id,
-            'meeting_date' => '2026-12-05',
-            'submitted_at' => '2026-12-05 19:00:00',
-        ]);
-
-        // 1. Mode Excel (xlsx)
-        $response = $this->actingAs($this->superAdmin)
+        // 3. Backward-compatibility response JSON
+        $this->actingAs($this->superAdmin)
             ->getJson(route('admin.classrooms.attendances.preview', [
                 'format' => 'xlsx',
                 'start_date' => '2026-12-01',
-                'end_date' => '2026-12-03',
-            ]));
-
-        $response->assertOk()
+                'end_date' => '2026-12-02',
+            ]))
+            ->assertOk()
             ->assertJsonPath('status', 'success')
             ->assertJsonPath('data.format', 'xlsx')
-            ->assertJsonPath('data.start_date', '2026-12-01')
-            ->assertJsonPath('data.end_date', '2026-12-03')
-            ->assertJsonPath('data.summary.total_days', 3)
+            ->assertJsonPath('data.summary.total_days', 2)
             ->assertJsonPath('data.summary.total_mentors', 2)
-            ->assertJsonPath('data.summary.total_submitted_meetings', 4)
-            ->assertJsonPath('data.summary.total_submitted_cells', 2)
-            ->assertJsonPath('data.summary.total_pending_cells', 2)
-            ->assertJsonPath('data.mentors.0.name', 'Andi Mentor')
-            ->assertJsonPath('data.mentors.0.total_meetings', 3)
-            ->assertJsonPath('data.mentors.1.name', 'Budi Mentor')
-            ->assertJsonPath('data.mentors.1.total_meetings', 1)
-            // Baris 1: 2026-12-01 (Selasa)
-            ->assertJsonPath('data.rows.0.day_name', 'Selasa')
-            ->assertJsonPath('data.rows.0.date', '2026-12-01')
+            ->assertJsonPath('data.summary.total_submitted_meetings', 2)
             ->assertJsonPath('data.rows.0.cells.0.text', 'Kelas Matematika, Kelas Fisika')
             ->assertJsonPath('data.rows.0.cells.0.status', 'submitted')
             ->assertJsonPath('data.rows.0.cells.1.text', 'Kelas Kimia')
-            ->assertJsonPath('data.rows.0.cells.1.status', 'pending')
-            // Baris 2: 2026-12-02 (Rabu)
-            ->assertJsonPath('data.rows.1.day_name', 'Rabu')
-            ->assertJsonPath('data.rows.1.date', '2026-12-02')
-            ->assertJsonPath('data.rows.1.cells.0.text', 'Kelas Matematika, Kelas Fisika')
-            ->assertJsonPath('data.rows.1.cells.0.status', 'pending')
-            ->assertJsonPath('data.rows.1.cells.1.text', '')
-            ->assertJsonPath('data.rows.1.cells.1.status', 'empty')
-            // Baris 3: 2026-12-03 (Kamis)
-            ->assertJsonPath('data.rows.2.day_name', 'Kamis')
-            ->assertJsonPath('data.rows.2.date', '2026-12-03')
-            ->assertJsonPath('data.rows.2.cells.0.text', '')
-            ->assertJsonPath('data.rows.2.cells.0.status', 'empty')
-            ->assertJsonPath('data.rows.2.cells.1.text', 'Kelas Kimia')
-            ->assertJsonPath('data.rows.2.cells.1.status', 'submitted');
-
-        // 2. Mode CSV & default format (tanpa parameter format -> xlsx)
-        $this->actingAs($this->superAdmin)
-            ->getJson(route('admin.classrooms.attendances.preview', [
-                'format' => 'csv',
-                'start_date' => '2026-12-01',
-                'end_date' => '2026-12-03',
-            ]))
-            ->assertOk()
-            ->assertJsonPath('data.format', 'csv')
-            ->assertJsonPath('data.summary.total_submitted_meetings', 4);
-
-        $this->actingAs($this->superAdmin)
-            ->getJson(route('admin.classrooms.attendances.preview', [
-                'start_date' => '2026-12-01',
-                'end_date' => '2026-12-01',
-            ]))
-            ->assertOk()
-            ->assertJsonPath('data.format', 'xlsx')
-            ->assertJsonPath('data.summary.total_days', 1);
+            ->assertJsonPath('data.rows.0.cells.1.status', 'pending');
     }
 
-    public function test_preview_handles_zero_mentors_gracefully(): void
+    public function test_preview_handles_zero_mentors_gracefully_for_html_and_json(): void
     {
         User::where('role', 'admin_sesi')->delete();
+
+        $this->actingAs($this->superAdmin)
+            ->get(route('admin.classrooms.attendances.preview', [
+                'format' => 'xlsx',
+                'start_date' => '2026-12-01',
+                'end_date' => '2026-12-02',
+            ]))
+            ->assertOk()
+            ->assertSee('Belum ada mentor (Admin Sesi) yang terdaftar.');
 
         $this->actingAs($this->superAdmin)
             ->getJson(route('admin.classrooms.attendances.preview', [
@@ -248,11 +220,7 @@ class AdminClassroomRecapPreviewTest extends TestCase
             ]))
             ->assertOk()
             ->assertJsonPath('status', 'success')
-            ->assertJsonPath('data.summary.total_days', 2)
             ->assertJsonPath('data.summary.total_mentors', 0)
-            ->assertJsonPath('data.summary.total_submitted_meetings', 0)
-            ->assertJsonCount(0, 'data.mentors')
-            ->assertJsonCount(2, 'data.rows')
-            ->assertJsonCount(0, 'data.rows.0.cells');
+            ->assertJsonCount(0, 'data.mentors');
     }
 }

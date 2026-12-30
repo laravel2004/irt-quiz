@@ -98,27 +98,60 @@ class ClassroomScheduleController extends Controller
     }
 
     /**
-     * Mengembalikan data preview matriks rekap presensi (JSON) untuk ditampilkan di dalam modal sebelum download.
+     * Menampilkan halaman dedicated Preview Rekap Presensi Classroom (HTML) atau payload JSON untuk request AJAX/JSON.
      */
     public function previewRecap(Request $request, ClassroomAttendanceRecapExportService $exportService)
     {
         $validator = $this->makeRecapValidator($request);
 
-        if ($validator->fails()) {
-            return $this->validationResponse(
-                $validator->errors(),
-                $validator->errors()->first() ?: 'Parameter preview tidak valid.'
-            );
+        if ($request->ajax() || $request->wantsJson()) {
+            if ($validator->fails()) {
+                return $this->validationResponse(
+                    $validator->errors(),
+                    $validator->errors()->first() ?: 'Parameter preview tidak valid.'
+                );
+            }
+
+            $validated = $validator->validated();
+            $format = $validated['format'] ?? 'xlsx';
+            $payload = $exportService->buildPreviewPayload($validated['start_date'], $validated['end_date'], $format);
+
+            return $this->successResponse($payload, 'Preview rekap presensi berhasil dimuat.');
         }
 
-        $validated = $validator->validated();
+        $validated = $validator->validate();
+
         $format = $validated['format'] ?? 'xlsx';
         $startDate = $validated['start_date'];
         $endDate = $validated['end_date'];
 
-        $payload = $exportService->buildPreviewPayload($startDate, $endDate, $format);
+        $preview = $exportService->buildPreviewPayload($startDate, $endDate, $format);
 
-        return $this->successResponse($payload, 'Preview rekap presensi berhasil dimuat.');
+        // Bangun URL kembali ke /admin/classrooms secara aman (whitelist query agar bebas open-redirect)
+        $returnParams = [];
+        $backQuery = [];
+
+        $rawReturnPage = (string) $request->query('return_page', '');
+        if ($rawReturnPage !== '' && ctype_digit($rawReturnPage) && (int) $rawReturnPage > 0) {
+            $returnParams['return_page'] = (int) $rawReturnPage;
+            $backQuery['page'] = (int) $rawReturnPage;
+        }
+
+        $rawReturnSearch = trim((string) $request->query('return_search', ''));
+        if ($rawReturnSearch !== '') {
+            $returnParams['return_search'] = $rawReturnSearch;
+            $backQuery['search'] = $rawReturnSearch;
+        }
+
+        $rawReturnStatus = (string) $request->query('return_status', '');
+        if (in_array($rawReturnStatus, ['active', 'inactive'], true)) {
+            $returnParams['return_status'] = $rawReturnStatus;
+            $backQuery['status'] = $rawReturnStatus;
+        }
+
+        $backUrl = route('admin.classrooms.index', $backQuery);
+
+        return view('admin.classrooms.attendance_preview', compact('preview', 'backUrl', 'returnParams'));
     }
 
     /**
