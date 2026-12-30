@@ -164,7 +164,7 @@ class ClassroomScheduleAttendanceTest extends TestCase
         $this->assertEquals($this->secondMentor->id, $attendance->fresh()->mentor_id);
     }
 
-    public function test_admin_sesi_receives_notification_and_can_submit_attendance_with_either_file_or_link(): void
+    public function test_admin_sesi_receives_notification_and_can_submit_attendance_with_link_materi_only(): void
     {
         Storage::fake('public');
 
@@ -196,17 +196,45 @@ class ClassroomScheduleAttendanceTest extends TestCase
             ->get(route('admin-sesi.classrooms.attendances.form', [$this->classroom->id, $attendance1->id]))
             ->assertForbidden();
 
-        // 3. Validasi gagal jika file_materi dan link_materi KEDUANYA kosong
+        // 3. Halaman form absensi hanya menampilkan input link_materi (tanpa upload file_materi)
+        $this->actingAs($this->primaryMentor)
+            ->get(route('admin-sesi.classrooms.attendances.form', [$this->classroom->id, $attendance1->id]))
+            ->assertOk()
+            ->assertSee('name="screenshoot_zoom"', false)
+            ->assertSee('name="link_materi"', false)
+            ->assertDontSee('name="file_materi"', false)
+            ->assertDontSee('id="fileMateri"', false);
+
+        // 4. Validasi gagal jika link_materi kosong atau bukan URL valid
         $this->actingAs($this->primaryMentor)
             ->post(route('admin-sesi.classrooms.attendances.submit', [$this->classroom->id, $attendance1->id]), [
                 'screenshoot_zoom' => UploadedFile::fake()->image('zoom.png'),
             ])
-            ->assertSessionHasErrors(['file_materi', 'link_materi']);
+            ->assertSessionHasErrors('link_materi');
 
-        // 4. Berhasil submit hanya dengan link_materi (tanpa file_materi)
         $this->actingAs($this->primaryMentor)
             ->post(route('admin-sesi.classrooms.attendances.submit', [$this->classroom->id, $attendance1->id]), [
                 'screenshoot_zoom' => UploadedFile::fake()->image('zoom.png'),
+                'link_materi' => 'bukan-link-valid',
+            ])
+            ->assertSessionHasErrors('link_materi');
+
+        // 5. Submit hanya mengirim file_materi tanpa link_materi harus DITOLAK
+        $this->actingAs($this->primaryMentor)
+            ->post(route('admin-sesi.classrooms.attendances.submit', [$this->classroom->id, $attendance1->id]), [
+                'screenshoot_zoom' => UploadedFile::fake()->image('zoom.png'),
+                'file_materi' => UploadedFile::fake()->create('materi.pdf', 100, 'application/pdf'),
+            ])
+            ->assertSessionHasErrors('link_materi');
+
+        $this->assertFalse($attendance1->fresh()->isSubmitted());
+        $this->assertEmpty(Storage::disk('public')->files('attendances/materi'));
+
+        // 6. Berhasil submit dengan screenshoot_zoom & link_materi (file_materi yang diselipkan tetap diabaikan)
+        $this->actingAs($this->primaryMentor)
+            ->post(route('admin-sesi.classrooms.attendances.submit', [$this->classroom->id, $attendance1->id]), [
+                'screenshoot_zoom' => UploadedFile::fake()->image('zoom.png'),
+                'file_materi' => UploadedFile::fake()->create('ignored.pdf', 100, 'application/pdf'),
                 'link_materi' => 'https://drive.google.com/file/d/example',
                 'link_record_zoom' => 'https://zoom.us/rec/example',
             ])
@@ -217,34 +245,15 @@ class ClassroomScheduleAttendanceTest extends TestCase
         $this->assertNotNull($attendance1->screenshoot_zoom);
         $this->assertNull($attendance1->file_materi);
         $this->assertEquals('https://drive.google.com/file/d/example', $attendance1->link_materi);
+        $this->assertEquals('https://zoom.us/rec/example', $attendance1->link_record_zoom);
         Storage::disk('public')->assertExists($attendance1->screenshoot_zoom);
+        $this->assertEmpty(Storage::disk('public')->files('attendances/materi'));
 
-        // 5. Setelah disubmit, pemberitahuan di dashboard hilang
+        // 7. Setelah disubmit, pemberitahuan di dashboard hilang
         $this->actingAs($this->primaryMentor)
             ->get(route('admin-sesi.dashboard'))
             ->assertOk()
             ->assertDontSee('Pemberitahuan Jadwal Absensi');
-
-        // 6. Berhasil submit hanya dengan file_materi (tanpa link_materi)
-        $attendance2 = ClassroomAttendance::create([
-            'schedule_id' => $schedule->id,
-            'classroom_id' => $this->classroom->id,
-            'mentor_id' => $this->primaryMentor->id,
-            'meeting_date' => Carbon::parse($today)->subDay()->toDateString(),
-        ]);
-
-        $this->actingAs($this->primaryMentor)
-            ->post(route('admin-sesi.classrooms.attendances.submit', [$this->classroom->id, $attendance2->id]), [
-                'screenshoot_zoom' => UploadedFile::fake()->image('zoom2.jpg'),
-                'file_materi' => UploadedFile::fake()->create('materi.pdf', 100, 'application/pdf'),
-            ])
-            ->assertRedirect(route('admin-sesi.classrooms.show', $this->classroom->id));
-
-        $attendance2->refresh();
-        $this->assertTrue($attendance2->isSubmitted());
-        $this->assertNotNull($attendance2->file_materi);
-        $this->assertNull($attendance2->link_materi);
-        Storage::disk('public')->assertExists($attendance2->file_materi);
     }
 
     public function test_admin_sesi_classroom_attendances_are_paginated_and_filterable(): void

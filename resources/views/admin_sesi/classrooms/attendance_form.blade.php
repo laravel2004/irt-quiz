@@ -25,7 +25,7 @@
     <div class="glass animate-fade-in" style="padding: 32px;">
         <h3 style="font-family: 'Outfit', sans-serif; margin-bottom: 6px;">Absensi Pertemuan — {{ $classroom->name }}</h3>
         <p style="color: var(--text-secondary); font-size: 0.9rem; margin-bottom: 24px;">
-            Lengkapi bukti pertemuan di bawah ini. Untuk materi, Anda wajib mengisi minimal salah satu: <strong>File Materi</strong> atau <strong>Link Materi</strong>.
+            Lengkapi bukti pertemuan di bawah ini dengan mengupload <strong>Screenshot Zoom</strong> dan mengisi <strong>Link Materi</strong> pembelajaran.
         </p>
 
         @if($attendance->isSubmitted())
@@ -62,28 +62,20 @@
                     <div style="font-weight: 600; font-size: 0.9rem; color: var(--text-primary); margin-bottom: 4px;">
                         Materi Pembelajaran <span style="color: #ef4444;">*</span>
                     </div>
-                    <p style="font-size: 0.82rem; color: var(--text-secondary); margin-bottom: 16px;">
-                        Isi <strong>salah satu</strong> saja (File Materi <em>atau</em> Link Materi), atau isi keduanya.
+                    <p style="font-size: 0.82rem; color: var(--text-secondary); margin-bottom: 14px;">
+                        Masukkan tautan (link) materi pembelajaran yang digunakan pada pertemuan ini.
                     </p>
 
-                    <div class="form-group" style="margin-bottom: 16px;">
-                        <label for="fileMateri">File Materi <span style="font-size: 0.78rem; color: var(--text-secondary);">(Opsional jika Link Materi diisi)</span></label>
-                        <input type="file"
-                               id="fileMateri"
-                               name="file_materi"
-                               class="form-input"
-                               accept=".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.zip">
-                        <small style="color: var(--text-secondary); display: block; margin-top: 4px;">Format: PDF, DOC/DOCX, PPT/PPTX, XLS/XLSX, ZIP (Maksimal 10 MB).</small>
-                    </div>
-
                     <div class="form-group" style="margin-bottom: 0;">
-                        <label for="linkMateri">Link Materi <span style="font-size: 0.78rem; color: var(--text-secondary);">(Opsional jika File Materi diisi)</span></label>
+                        <label for="linkMateri">Link Materi <span style="color: #ef4444;">*</span></label>
                         <input type="url"
                                id="linkMateri"
                                name="link_materi"
                                class="form-input"
                                value="{{ old('link_materi') }}"
-                               placeholder="https://drive.google.com/...">
+                               placeholder="https://drive.google.com/..."
+                               required>
+                        <small style="color: var(--text-secondary); display: block; margin-top: 4px;">Format URL valid (contoh: Google Drive, Canva, Notion, atau link materi lainnya).</small>
                     </div>
                 </div>
 

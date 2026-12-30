@@ -3,9 +3,8 @@ untuk nanti di implementasikan oleh junior programmer
 atau ai model yang lebih murah
 
 Isi planningnya adalah sebagai berikut :
-1. lihat di bagian ini admin/classrooms
-2. itu kan ada action untuk export excel dan csv kan
-3. nah di modal itu kan ada button download nah itu kasih preview juga ya
+1. lihat di form ini /admin-sesi/classrooms/17/attendances/121
+2. nah itu aku mau upload materi pembelajaran itu link aja engga usah ditampilkan untuk upload file nya yang materi pembelajaran
 
 Buat tahapan tahapan yang harus dilakukan untuk mengimplementasi fitur ini, jelaskan secara detail
 dengan target  junior programmer atau model yang lebih murah bisa mengerjakan
