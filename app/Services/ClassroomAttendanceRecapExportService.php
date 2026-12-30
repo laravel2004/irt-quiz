@@ -131,6 +131,95 @@ class ClassroomAttendanceRecapExportService
     }
 
     /**
+     * Membangun payload JSON terstruktur untuk fitur Preview Export Rekap Presensi (Excel / CSV).
+     * Menggunakan buildMatrixData() sebagai single source of truth agar isi preview 100% identik dengan file export.
+     *
+     * @return array{
+     *     format: string,
+     *     start_date: string,
+     *     end_date: string,
+     *     summary: array{
+     *         total_days: int,
+     *         total_mentors: int,
+     *         total_submitted_meetings: int,
+     *         total_submitted_cells: int,
+     *         total_pending_cells: int
+     *     },
+     *     mentors: array<int, array{id: int, name: string, total_meetings: int}>,
+     *     rows: array<int, array{
+     *         day_name: string,
+     *         date: string,
+     *         cells: array<int, array{mentor_id: int, text: string, status: string}>
+     *     }>
+     * }
+     */
+    public function buildPreviewPayload(string $startDate, string $endDate, string $format = 'xlsx'): array
+    {
+        $safeFormat = $format === 'csv' ? 'csv' : 'xlsx';
+        $matrix = $this->buildMatrixData($startDate, $endDate);
+        $mentors = $matrix['mentors'];
+
+        $submittedCells = 0;
+        $pendingCells = 0;
+        $rows = [];
+
+        foreach ($matrix['rows'] as $row) {
+            $orderedCells = [];
+
+            foreach ($mentors as $mentor) {
+                $mentorId = (int) $mentor->id;
+                $cell = $row['cells'][$mentorId] ?? [
+                    'text' => '',
+                    'status' => 'empty',
+                ];
+
+                if ($cell['status'] === 'submitted') {
+                    $submittedCells++;
+                } elseif ($cell['status'] === 'pending') {
+                    $pendingCells++;
+                }
+
+                $orderedCells[] = [
+                    'mentor_id' => $mentorId,
+                    'text' => (string) $cell['text'],
+                    'status' => (string) $cell['status'],
+                ];
+            }
+
+            $rows[] = [
+                'day_name' => $row['day_name'],
+                'date' => $row['date'],
+                'cells' => $orderedCells,
+            ];
+        }
+
+        $mentorPayload = [];
+        foreach ($mentors as $mentor) {
+            $mentorId = (int) $mentor->id;
+            $mentorPayload[] = [
+                'id' => $mentorId,
+                'name' => (string) $mentor->name,
+                'total_meetings' => (int) ($matrix['totals'][$mentorId] ?? 0),
+            ];
+        }
+
+        return [
+            'format' => $safeFormat,
+            'start_date' => $startDate,
+            'end_date' => $endDate,
+            'summary' => [
+                'total_days' => count($rows),
+                'total_mentors' => count($mentorPayload),
+                'total_submitted_meetings' => (int) array_sum($matrix['totals']),
+                'total_submitted_cells' => $submittedCells,
+                'total_pending_cells' => $pendingCells,
+            ],
+            'mentors' => $mentorPayload,
+            'rows' => $rows,
+        ];
+    }
+
+    /**
      * Buat nama file download yang informatif.
      */
     public function buildFilename(string $startDate, string $endDate, string $extension): string

@@ -84,6 +84,48 @@ class ClassroomScheduleController extends Controller
      */
     public function exportRecap(Request $request, ClassroomAttendanceRecapExportService $exportService)
     {
+        $validated = $this->makeRecapValidator($request)->validate();
+
+        $format = $validated['format'] ?? 'xlsx';
+        $startDate = $validated['start_date'];
+        $endDate = $validated['end_date'];
+
+        if ($format === 'csv') {
+            return $exportService->exportCsv($startDate, $endDate);
+        }
+
+        return $exportService->exportXlsx($startDate, $endDate);
+    }
+
+    /**
+     * Mengembalikan data preview matriks rekap presensi (JSON) untuk ditampilkan di dalam modal sebelum download.
+     */
+    public function previewRecap(Request $request, ClassroomAttendanceRecapExportService $exportService)
+    {
+        $validator = $this->makeRecapValidator($request);
+
+        if ($validator->fails()) {
+            return $this->validationResponse(
+                $validator->errors(),
+                $validator->errors()->first() ?: 'Parameter preview tidak valid.'
+            );
+        }
+
+        $validated = $validator->validated();
+        $format = $validated['format'] ?? 'xlsx';
+        $startDate = $validated['start_date'];
+        $endDate = $validated['end_date'];
+
+        $payload = $exportService->buildPreviewPayload($startDate, $endDate, $format);
+
+        return $this->successResponse($payload, 'Preview rekap presensi berhasil dimuat.');
+    }
+
+    /**
+     * Validator bersama untuk endpoint export & preview rekap presensi classroom.
+     */
+    private function makeRecapValidator(Request $request): \Illuminate\Validation\Validator
+    {
         $validator = Validator::make($request->all(), [
             'format' => ['nullable', 'in:csv,xlsx'],
             'start_date' => ['required', 'date_format:Y-m-d'],
@@ -110,17 +152,7 @@ class ClassroomScheduleController extends Controller
             }
         });
 
-        $validated = $validator->validate();
-
-        $format = $validated['format'] ?? 'xlsx';
-        $startDate = $validated['start_date'];
-        $endDate = $validated['end_date'];
-
-        if ($format === 'csv') {
-            return $exportService->exportCsv($startDate, $endDate);
-        }
-
-        return $exportService->exportXlsx($startDate, $endDate);
+        return $validator;
     }
 
     /**

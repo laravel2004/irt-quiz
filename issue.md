@@ -1,125 +1,124 @@
-# Rencana Implementasi: Fitur Bulk Update Privilege Peserta (`General` ↔ `Premium`) pada Halaman Detail Sesi Ujian (`/admin/sessions/{id}`)
+# Rencana Implementasi: Fitur Preview Rekap Presensi (Excel & CSV) di Modal Export Halaman `/admin/classrooms`
 
-Dokumen ini disusun sebagai panduan spesifikasi teknis dan implementasi langkah-demi-langkah bagi **Junior Programmer** atau **Model AI (Cost-effective / Budget AI)** untuk menambahkan fitur **Ubah Privilege Massal (Bulk Update Privilege)** antara **`general`** dan **`premium`** pada halaman Detail Sesi Ujian (`GET /admin/sessions/{id}`, contoh: `http://localhost:8000/admin/sessions/1`).
+Dokumen ini disusun sebagai panduan spesifikasi teknis dan implementasi langkah-demi-langkah bagi **Junior Programmer** atau **Model AI (Cost-effective / Budget AI)** untuk menambahkan fitur **Preview** pada modal **Export Rekap Presensi (Excel & CSV)** di halaman Manajemen Classroom (`GET /admin/classrooms`).
 
-Pola desain, alur interaksi, keamanan, dan struktur kode fitur ini dibuat **konsisten** dengan fitur **Hapus Massal (`#bulkDeleteModal`)** yang sudah ada pada halaman yang sama. Saat tombol **Ubah Privilege Massal** diklik pada section **Daftar Peserta**, sistem menampilkan modal pemilihan peserta yang dilengkapi:
-- Pilihan target privilege (**Premium** atau **General**),
-- Pencarian peserta (Nama, Kode Akses, Email, WhatsApp),
-- Filter privilege saat ini (**Semua** / **Hanya General** / **Hanya Premium**),
-- Checkbox **Pilih Semua yang Tampil**, tombol **Reset Pilihan**, dan penghitung jumlah peserta terpilih yang tetap persisten saat pencarian/filter berubah,
-- Dialog konfirmasi (`customConfirm`) dengan teks & warna tombol yang sesuai (bukan tombol merah *"Ya, Hapus"*),
-- Pembaruan massal secara atomic di backend (`DB::transaction`) dan sinkronisasi tampilan tabel peserta secara langsung.
+Saat ini, di halaman `/admin/classrooms` sudah terdapat tombol **Export Excel** dan **Export CSV** yang membuka modal **`#exportAttendanceModal`** berisi filter tanggal (`start_date` s/d `end_date`) dan tombol **Download Excel / Download CSV**. Dengan fitur ini, pengguna (`superadmin`) dapat menekan tombol **Preview** di dalam modal tersebut untuk melihat pratinjau tabel matriks rekap presensi (termasuk ringkasan jumlah hari, jumlah mentor, total pertemuan, pewarnaan sel untuk mode Excel, dan baris **TOTAL PERTEMUAN**) terlebih dahulu sebelum men-download file.
 
 ---
 
 > **Catatan Penting (WAJIB DIBACA SEBELUM MULAI):**
 > 1. **Tidak diperlukan migration database baru & tidak perlu install package baru.**
->    - Kolom `privilege` bertipe `enum('general', 'premium')` dengan default `'general'` sudah ada di tabel `exam_session_participants` (lihat `database/migrations/2026_05_24_191052_add_privilege_to_exam_session_participants_table.php`) dan sudah terdaftar di `$fillable` pada model `App\Models\ExamSessionParticipant`.
-> 2. **HANYA Ubah Kolom `privilege` pada `exam_session_participants` — JANGAN Ubah Kolom `role` di Tabel `users`!**
->    - Privilege `general` / `premium` adalah status per keikutsertaan sesi ujian (`exam_session_participants.privilege`), **BUKAN** `users.role`.
-> 3. **Proteksi Keamanan Lintas Sesi (Anti-IDOR):**
->    - Request WAJIB menyertakan `exam_session_id`, `privilege`, dan `participant_ids[]`.
->    - Validasi `participant_ids.*` WAJIB memastikan setiap ID benar-benar milik `exam_session_id` tersebut:
->      `Rule::exists('exam_session_participants', 'id')->where(fn ($q) => $q->where('exam_session_id', (int) $sessionId))`.
->    - Query update WAJIB tetap memfilter `->where('exam_session_id', $validatedSessionId)->whereIn('id', $participantIds)` di dalam `DB::transaction`.
-> 4. **Aturan Hak Akses (Konsisten dengan `updatePrivilege()` dan `bulkDestroy()` Eksisting):**
->    - Route berada di dalam grup `AdminMiddleware` (menolak guest `302` redirect ke login dan role `basic` `403`).
->    - Role `admin` (read-only) **DITOLAK (`403 Forbidden`)** di controller, serta tombol & modal **Ubah Privilege Massal** **TIDAK ditampilkan** pada Blade ketika `auth()->user()->role === 'admin'`.
->    - Role `superadmin` dan `admin_sesi` diizinkan.
-> 5. **Gunakan `POST /admin/session-participants/bulk-privilege` dan Daftarkan SEBELUM Route `{id}`:**
->    - Menggunakan `POST` konsisten dengan `POST /admin/session-participants/bulk-delete` dan menghindari konflik route parameter dengan `/admin/session-participants/{id}/privilege`.
-> 6. **Perhitungan `updated_count` Harus Konsisten di SQLite (Test) & MySQL (Production):**
->    - Pada MySQL, `->update([...])` bisa mengembalikan `0` jika peserta yang dipilih sudah memiliki privilege yang sama dan request terjadi di detik yang sama.
->    - Oleh karena itu, hitung jumlah baris valid yang cocok menggunakan `(clone $query)->count()` sebelum menjalankan `$query->update(...)` di dalam `DB::transaction`.
-> 7. **WAJIB Bersihkan Cache & Sinkronkan State `allParticipants` di Frontend:**
->    - Di backend, panggil `Cache::forget("admin_session_detail_{$validatedSessionId}")` setelah update berhasil.
->    - Di frontend, setelah bulk update sukses, perbarui nilai `p.privilege` di array `allParticipants` lalu panggil `renderParticipants()` agar dropdown di tabel **Daftar Peserta**, modal **Ubah Privilege Massal**, dan modal **Hapus Massal** langsung sinkron tanpa kehilangan posisi halaman/pencarian.
->    - Sekalian tambahkan 2 baris sinkronisasi `allParticipants` pada fungsi `updateParticipantPrivilege()` (ubah satuan eksisting) agar perubahan satuan langsung terbaca saat membuka modal bulk tanpa perlu refresh halaman.
-> 8. **Gunakan Parameter ke-3 & ke-4 pada `customConfirm(...)`:**
->    - Di `resources/views/layouts/admin.blade.php`, signature `customConfirm` adalah:
->      `customConfirm(message, callback, btnText = 'Ya, Hapus', btnColor = '#ef4444')`.
->    - **JANGAN** memanggil `customConfirm(msg, cb)` dengan default! WAJIB kirim `btnText` dan `btnColor` (mis. `'Ya, Ubah ke Premium'`, `'#d97706'` atau `'Ya, Ubah ke General'`, `'#2563eb'`).
-> 9. **Guard Null Element JS untuk Role `admin` (Read-Only) & Jangan Deklarasi Ulang `escapeHtmlSafe`:**
->    - Karena modal `#bulkPrivilegeModal` hanya di-render untuk `auth()->user()->role !== 'admin'`, seluruh event listener JS terkait modal tersebut WAJIB mengecek `if (el)` terlebih dahulu.
->    - Fungsi `escapeHtmlSafe()` sudah tersedia di `resources/views/admin/sessions/show.blade.php` (bagian Bulk Delete). **Gunakan kembali** fungsi tersebut, jangan mendefinisikan ulang.
+>    - Semua data presensi sudah tersimpan di `classroom_attendances`, `classrooms`, dan `users`.
+>    - Logika matriks rekap presensi sudah ada di `App\Services\ClassroomAttendanceRecapExportService::buildMatrixData()`.
+> 2. **Single Source of Truth — JANGAN Duplikasi Query Matriks di Controller atau Blade:**
+>    - Endpoint preview **WAJIB** menggunakan `ClassroomAttendanceRecapExportService::buildMatrixData()` (melalui method helper baru `buildPreviewPayload()`) agar isi preview **100% identik** dengan file `.xlsx` maupun `.csv` yang di-download.
+> 3. **Aturan Hak Akses & Urutan Route (KRITIS):**
+>    - Route `GET /admin/classrooms/attendances/preview` **WAJIB** didaftarkan di dalam grup `SuperAdminMiddleware` (sama dengan `admin.classrooms.attendances.export`) sehingga guest diredirect ke login (`302`), dan role `basic`, `admin_sesi`, serta `admin` ditolak (`403 Forbidden`).
+>    - Route tersebut **WAJIB** ditempatkan **SEBELUM** `Route::get('/admin/classrooms/{id}', ...)` agar segmen `attendances` tidak tertangkap oleh parameter `{id}`.
+> 4. **Berbagi Validasi Tanpa Merusak Test Export Eksisting:**
+>    - Ekstrak aturan validasi tanggal & format di `ClassroomScheduleController` menjadi helper `private function makeRecapValidator(Request $request)`.
+>    - Pada `exportRecap()`, **TETAP** panggil `$validator->validate()` (jangan ubah menjadi JSON response) karena `AdminClassroomRecapExportTest` menguji `assertSessionHasErrors(...)` untuk request GET biasa.
+>    - Pada `previewRecap()`, gunakan `if ($validator->fails()) { return $this->validationResponse(...); }` agar endpoint preview selalu mengembalikan JSON HTTP `422` yang rapi untuk `fetch()`.
+> 5. **Format Array JSON Terurut (Hindari Map Associative Ber-key Integer):**
+>    - Pada `buildPreviewPayload()`, kembalikan `mentors` dan `rows[].cells` sebagai **array 0-indexed terurut** (urutan `cells` sejajar dengan urutan `mentors`). Jangan mengembalikan associative array `[mentorId => cell]` mentah ke JSON agar tidak ambigu antara JSON Array vs JSON Object di JavaScript.
+> 6. **Perbedaan Tampilan Preview Excel vs CSV:**
+>    - **Mode Excel (`xlsx`)**: Header 2 baris (`Hari` & `Tanggal` `rowspan="2"`, `Nama Mentor` `colspan="N"`), pewarnaan sel hijau (`#bbf7d0`, teks `#166534`) untuk `submitted` dan kuning (`#fef08a`, teks `#854d0e`) untuk `pending`, serta baris bawah `TOTAL PERTEMUAN` (`colspan="2"`).
+>    - **Mode CSV (`csv`)**: Header 1 baris (`Hari`, `Tanggal`, nama tiap mentor), sel teks polos berlatar putih (tanpa warna hijau/kuning sesuai file `.csv` asli), dan baris bawah `TOTAL PERTEMUAN` + kolom tanggal kosong `""` + angka total per mentor.
+> 7. **Keamanan Frontend (XSS, Race Condition & Session Expired):**
+>    - **WAJIB** escape seluruh teks dari server (`mentor.name`, `cell.text`, `row.day_name`, `row.date`) memakai fungsi `escapeExportHtml(...)` sebelum dimasukkan ke `innerHTML`.
+>    - **WAJIB** gunakan `AbortController` saat memanggil `fetch()` agar jika user mengklik **Preview** berulang kali atau menutup modal saat loading, request lama dibatalkan dan tidak menimpa state baru.
+>    - Karena `AdminMiddleware` / `SuperAdminMiddleware` melakukan redirect `302` ke `/login` saat sesi habis, cek `response.redirected` dan header `content-type` sebelum memanggil `response.json()`.
+> 8. **JANGAN Ubah ID Elemen & Route Eksisting:**
+>    - Pertahankan `id="exportAttendanceModal"`, `id="exportStartDate"`, `id="exportEndDate"`, teks `Export Excel`, `Export CSV`, dan `route('admin.classrooms.attendances.export')` agar `tests/Feature/AdminClassroomRecapExportTest.php` tetap lulus 100%.
+> 9. **Aturan CSS Modal & Tabel Preview (Hindari Bentrok dengan `public/css/app.css`):**
+>    - Pindahkan `max-width` modal dari inline style ke class CSS `.export-modal-content` (`max-width: 540px`) dan `.export-modal-content.is-expanded` (`max-width: 1120px`) agar modal dapat melebar mulus saat preview dibuka.
+>    - **JANGAN** gunakan class `.data-table` pada tabel preview, karena di `public/css/app.css` `.data-table tr:hover` menggunakan `!important` yang akan menimpa warna hijau/kuning sel Excel. Gunakan class khusus `.export-preview-table`.
 
 ---
 
 ## 1. Ringkasan & Spesifikasi Fitur
 
-### 1.1. Alur Pengguna (`superadmin` / `admin_sesi`)
-1. Pengguna membuka halaman Detail Sesi Ujian: `GET /admin/sessions/{id}` (contoh: `http://localhost:8000/admin/sessions/1`).
-2. Pada header card **Daftar Peserta** (sejajar dengan tombol **Hapus Massal**, **Buat Peserta Baru**, dan **Tambah Peserta**), terdapat tombol baru:
-   - **Ubah Privilege Massal** (ikon `fa-crown`, style amber lembut `background: rgba(234, 179, 8, 0.12); border: 1px solid #eab308; color: #b45309;`).
-3. Ketika tombol **Ubah Privilege Massal** diklik:
-   - Modal **`#bulkPrivilegeModal`** ("Ubah Privilege Peserta Massal") terbuka dan merender daftar peserta dari `allParticipants` (selalu sinkron dengan peserta terbaru).
-4. Di dalam modal **Ubah Privilege Peserta Massal**:
-   - **Pemilih Target Privilege (`#bulkPrivilegeTarget`)**: dropdown untuk memilih target perubahan:
-     - `premium` → **"Premium (Akses Pembahasan, Analisa AI & Retake)"**
-     - `general` → **"General (Akses Standar)"**
-   - **Kolom Pencarian (`#bulkPrivilegeSearchInput`)**: menyaring peserta berdasarkan **Nama**, **Kode Akses**, **Email**, atau **WhatsApp**.
-   - **Filter Privilege Saat Ini (`#bulkPrivilegeFilter`)**: menyaring peserta yang tampil di tabel modal berdasarkan status saat ini:
-     - `all` → **Semua Privilege**
-     - `general` → **Hanya General**
-     - `premium` → **Hanya Premium**
-     *(Contoh kasus penggunaan: Admin filter "Hanya General" → klik "Pilih Semua yang Tampil" → target "Premium" → klik "Ubah ke Premium".)*
-   - **Checkbox Pilih Semua yang Tampil (`#selectAllBulkPrivilege`)**: mencentang / menghapus centang seluruh baris yang sedang tampil sesuai kombinasi pencarian dan filter privilege.
-   - **Pilihan Persisten dengan `Set` (`selectedBulkPrivilegeIds`)**: jika admin mencari `"Budi"` lalu mencentang Budi, lalu mengubah kata kunci ke `"Andi"` dan mencentang Andi, **keduanya tetap terpilih**.
-   - **Tombol Reset Pilihan** dan indikator jumlah **`X peserta dipilih`** (`#bulkPrivilegeSelectedCount`).
-   - **Tombol Submit (`#submitBulkPrivilegeBtn`)**:
-     - `disabled` jika jumlah terpilih `0`.
-     - Label dan warna berubah dinamis mengikuti target privilege:
-       - Target `premium` → background `#d97706`, teks `Ubah ke Premium (N)` (atau `Ubah ke Premium` saat 0).
-       - Target `general` → background `#2563eb`, teks `Ubah ke General (N)` (atau `Ubah ke General` saat 0).
-5. Ketika tombol submit diklik:
-   - Muncul dialog konfirmasi `customConfirm(...)`:
-     - Pesan: *"Yakin ingin mengubah privilege {N} peserta terpilih menjadi {Premium/General} pada sesi ujian ini?"*
-     - Tombol konfirmasi: `'Ya, Ubah ke Premium'` (`#d97706`) atau `'Ya, Ubah ke General'` (`#2563eb`).
-   - Jika dikonfirmasi, frontend mengirim `POST /admin/session-participants/bulk-privilege` dengan JSON payload:
-     ```json
-     {
-       "exam_session_id": 1,
-       "privilege": "premium",
-       "participant_ids": [10, 12, 15]
-     }
-     ```
-   - Backend memvalidasi, mengupdate seluruh baris terpilih dalam `DB::transaction`, menghapus cache `admin_session_detail_{sessionId}`, dan mengembalikan JSON sukses:
-     ```json
-     {
-       "status": "success",
-       "message": "Privilege 3 peserta berhasil diubah menjadi Premium",
-       "data": {
-         "updated_count": 3,
-         "privilege": "premium"
-       }
-     }
-     ```
-   - Frontend menutup modal, memperbarui properti `privilege` di `allParticipants`, memanggil `renderParticipants()` (sehingga dropdown privilege di tabel utama langsung berubah warna & nilai), dan menampilkan toast sukses.
+### 1.1. Alur Pengguna (`superadmin`)
+1. Pengguna membuka halaman Manajemen Classroom: `GET /admin/classrooms`.
+2. Pengguna mengklik tombol **Export Excel** atau **Export CSV** di header halaman.
+3. Modal **`#exportAttendanceModal`** terbuka dalam ukuran ringkas (`540px`) menampilkan:
+   - Input **Tanggal Mulai (`#exportStartDate`)** dan **Tanggal Akhir (`#exportEndDate`)** berdampingan dalam grid 2 kolom (default: tanggal awal s/d akhir bulan berjalan WIB).
+   - Keterangan rentang maksimal 366 hari & baris **TOTAL PERTEMUAN**.
+   - Keterangan warna sel (`#exportColorLegend`) khusus mode Excel (hijau = Sudah Presensi, kuning = Ada Jadwal Belum Presensi).
+   - Tiga tombol aksi di footer modal:
+     - **Batal** (menutup modal),
+     - **Preview** (`#previewExportBtn`, tombol baru berwarna biru lembut dengan ikon mata `fa-eye`),
+     - **Download Excel** / **Download CSV** (`#confirmExportBtn`, tetap dapat diklik langsung tanpa harus preview terlebih dahulu).
+4. Ketika pengguna mengklik tombol **Preview**:
+   - Frontend memvalidasi rentang tanggal (wajib diisi, `end_date >= start_date`, maksimal 366 hari).
+   - Modal melebar mulus (`class="is-expanded"`, `max-width: 1120px; width: 95%;`) dan menampilkan area **`#exportPreviewSection`** dengan indikator loading.
+   - Frontend memanggil `GET /admin/classrooms/attendances/preview?format={xlsx|csv}&start_date={YYYY-MM-DD}&end_date={YYYY-MM-DD}`.
+   - Setelah data JSON diterima, modal menampilkan:
+     - **Header Preview**: Badge mode (`Preview Excel (.xlsx)` atau `Preview CSV (.csv — Teks Polos)`), ringkasan jumlah hari, jumlah mentor, total pertemuan sudah presensi, dan tombol **Tutup Preview**.
+     - **Tabel Matriks Scrollable** (`max-height: 400px; overflow: auto;`) dengan:
+       - `<thead>` sticky di atas,
+       - kolom **Hari** & **Tanggal** sticky di sisi kiri saat scroll horizontal,
+       - `<tfoot>` (**TOTAL PERTEMUAN**) sticky di bawah,
+       - layout dan warna sel sesuai format yang dipilih (`xlsx` vs `csv`).
+5. Jika setelah preview tampil pengguna mengubah **Tanggal Mulai** atau **Tanggal Akhir**:
+   - Muncul banner peringatan kuning lembut (**`#exportPreviewStaleNotice`**): *"Rentang tanggal berubah. Klik Preview untuk memperbarui data pratinjau."* dilengkapi tombol cepat **Perbarui Preview**.
+6. Pengguna dapat langsung mengklik **Download Excel** / **Download CSV** kapan saja — browser mengunduh file dengan rentang tanggal yang sedang terpilih dan menutup modal.
 
-### 1.2. Spesifikasi Endpoint & Validasi
+### 1.2. Spesifikasi Endpoint Preview
 
 | Item | Spesifikasi |
 | :--- | :--- |
-| **Method & URL** | `POST /admin/session-participants/bulk-privilege` |
-| **Route Name** | `admin.session-participants.bulk-privilege` |
-| **Middleware** | `App\Http\Middleware\AdminMiddleware` |
-| **Controller Action** | `App\Http\Controllers\Admin\ExamSessionParticipantController::bulkUpdatePrivilege` |
-| **Role Diizinkan** | `superadmin`, `admin_sesi` (Role `admin` ditolak `403`, `basic` ditolak `403`, guest redirect `302`) |
-| **Request Payload** | `exam_session_id` (int, required), `privilege` (`general`\|`premium`, required), `participant_ids` (array of int, required, min 1) |
+| **Method & URL** | `GET /admin/classrooms/attendances/preview` |
+| **Route Name** | `admin.classrooms.attendances.preview` |
+| **Middleware** | `App\Http\Middleware\AdminMiddleware` + `App\Http\Middleware\SuperAdminMiddleware` |
+| **Controller Action** | `App\Http\Controllers\Admin\ClassroomScheduleController::previewRecap` |
+| **Role Diizinkan** | Hanya `superadmin` (guest → `302` login; `basic`, `admin_sesi`, `admin` → `403`) |
+| **Query Parameters** | `format` (`xlsx` \| `csv`, opsional default `xlsx`), `start_date` (`YYYY-MM-DD`, required), `end_date` (`YYYY-MM-DD`, required, `>= start_date`, max selisih 366 hari) |
 
-**Aturan Validasi:**
-- `exam_session_id`: `['required', 'integer', 'exists:exam_sessions,id']`
-- `privilege`: `['required', 'string', 'in:general,premium']`
-- `participant_ids`: `['required', 'array', 'min:1']`
-- `participant_ids.*`:
-  ```php
-  [
-      'integer',
-      Rule::exists('exam_session_participants', 'id')
-          ->where(fn ($q) => $q->where('exam_session_id', (int) $sessionId)),
-  ]
-  ```
-- **Deduplikasi ID:** Sebelum validasi/update, normalkan `participant_ids` dengan `array_values(array_unique(...))` dan casting `intval` (sama persis seperti `bulkDestroy()`).
+**Contoh Response Sukses (`200 OK`):**
+```json
+{
+  "status": "success",
+  "message": "Preview rekap presensi berhasil dimuat.",
+  "data": {
+    "format": "xlsx",
+    "start_date": "2026-12-01",
+    "end_date": "2026-12-03",
+    "summary": {
+      "total_days": 3,
+      "total_mentors": 2,
+      "total_submitted_meetings": 4,
+      "total_submitted_cells": 2,
+      "total_pending_cells": 2
+    },
+    "mentors": [
+      { "id": 10, "name": "Andi Mentor", "total_meetings": 3 },
+      { "id": 11, "name": "Budi Mentor", "total_meetings": 1 }
+    ],
+    "rows": [
+      {
+        "day_name": "Selasa",
+        "date": "2026-12-01",
+        "cells": [
+          { "mentor_id": 10, "text": "Kelas Matematika, Kelas Fisika", "status": "submitted" },
+          { "mentor_id": 11, "text": "Kelas Kimia", "status": "pending" }
+        ]
+      }
+    ]
+  }
+}
+```
+
+**Contoh Response Validasi Gagal (`422 Unprocessable Entity`):**
+```json
+{
+  "status": "error",
+  "message": "Tanggal akhir harus sama atau setelah tanggal mulai.",
+  "data": {
+    "end_date": ["Tanggal akhir harus sama atau setelah tanggal mulai."]
+  }
+}
+```
 
 ---
 
@@ -127,32 +126,36 @@ Pola desain, alur interaksi, keamanan, dan struktur kode fitur ini dibuat **kons
 
 | No | File | Jenis Perubahan | Deskripsi |
 | :--- | :--- | :--- | :--- |
-| 1 | `routes/web.php` | **Edit** | Daftarkan route `POST /admin/session-participants/bulk-privilege` (`admin.session-participants.bulk-privilege`) di dalam grup `AdminMiddleware`. |
-| 2 | `app/Http/Controllers/Admin/ExamSessionParticipantController.php` | **Edit** | Tambahkan method `bulkUpdatePrivilege(Request $request)` dengan proteksi role `admin` (403), validasi privilege & lintas sesi (anti-IDOR), update atomic via `DB::transaction`, dan invalidate cache `admin_session_detail_{id}`. |
-| 3 | `resources/views/admin/sessions/show.blade.php` | **Edit** | Tambahkan CSS modal `#bulkPrivilegeModal`, tombol **Ubah Privilege Massal**, modal `#bulkPrivilegeModal` (target privilege, search, filter privilege, select all, reset, counter, konfirmasi), sinkronisasi `allParticipants` di `updateParticipantPrivilege()`, dan script JS Bulk Privilege lengkap. |
-| 4 | `tests/Feature/ExamSessionParticipantBulkPrivilegeTest.php` | **File Baru** | Automated Feature Test untuk tampilan tombol/modal berdasarkan role, update massal `general` ↔ `premium` oleh `superadmin` & `admin_sesi`, deduplikasi & idempotensi, proteksi hak akses (`guest`, `basic`, `admin`), validasi payload (`privilege` tidak valid, `participant_ids` kosong), dan proteksi lintas sesi (anti-IDOR). |
+| 1 | `routes/web.php` | **Edit** | Daftarkan route `GET /admin/classrooms/attendances/preview` (`admin.classrooms.attendances.preview`) di dalam grup `SuperAdminMiddleware`, tepat di bawah route `attendances/export`. |
+| 2 | `app/Services/ClassroomAttendanceRecapExportService.php` | **Edit** | Tambahkan method `buildPreviewPayload(string $startDate, string $endDate, string $format = 'xlsx'): array` yang menggunakan ulang `buildMatrixData()`. |
+| 3 | `app/Http/Controllers/Admin/ClassroomScheduleController.php` | **Edit** | Ekstrak `makeRecapValidator(Request $request)` untuk dipakai bersama oleh `exportRecap()` dan method baru `previewRecap()`. |
+| 4 | `resources/views/admin/classrooms/index.blade.php` | **Edit** | Perbarui modal `#exportAttendanceModal` (tombol **Preview**, container `#exportPreviewSection`, stale notice, layout filter 2 kolom), tambahkan CSS `.export-preview-table` & `.export-modal-content.is-expanded`, serta tambahkan script JS Preview lengkap. |
+| 5 | `tests/Feature/AdminClassroomRecapPreviewTest.php` | **File Baru** | Automated Feature Test untuk tampilan tombol/container preview di `/admin/classrooms`, proteksi otorisasi role, validasi JSON `422`, konsistensi matriks `xlsx` & `csv` (termasuk status sel & total), dan edge case 0 mentor. |
 
 ---
 
 ## 3. Peta Urutan Pengerjaan (Dependency Graph)
 
 ```text
-[Task 1] Route: routes/web.php (POST /admin/session-participants/bulk-privilege)
+[Task 1] Route: routes/web.php (GET /admin/classrooms/attendances/preview)
     │
     ▼
-[Task 2] Controller: app/Http/Controllers/Admin/ExamSessionParticipantController.php (bulkUpdatePrivilege)
+[Task 2] Service: app/Services/ClassroomAttendanceRecapExportService.php (buildPreviewPayload)
     │
     ▼
-[Checkpoint 1: php -l & php artisan route:list --path=session-participants]
+[Task 3] Controller: app/Http/Controllers/Admin/ClassroomScheduleController.php (makeRecapValidator + previewRecap)
     │
     ▼
-[Task 3] View: resources/views/admin/sessions/show.blade.php (CSS, Tombol, Modal, Sync & JS)
+[Checkpoint 1: php -l, php artisan route:list, & jalankan AdminClassroomRecapExportTest eksisting]
     │
     ▼
-[Checkpoint 2: Cek syntax Blade & verifikasi tidak ada duplikasi fungsi JS]
+[Task 4] View: resources/views/admin/classrooms/index.blade.php (Modal HTML, CSS Preview, & JS Fetch/Render)
     │
     ▼
-[Task 4] Feature Test: tests/Feature/ExamSessionParticipantBulkPrivilegeTest.php
+[Checkpoint 2: Verifikasi compile Blade (view:cache)]
+    │
+    ▼
+[Task 5] Feature Test: tests/Feature/AdminClassroomRecapPreviewTest.php
     │
     ▼
 [Checkpoint 3 (Final): php artisan test & Verifikasi Manual di Browser]
@@ -162,316 +165,365 @@ Pola desain, alur interaksi, keamanan, dan struktur kode fitur ini dibuat **kons
 
 ## 4. Langkah Implementasi Detail
 
-### Task 1: Tambahkan Route Bulk Update Privilege
+### Task 1: Tambahkan Route Preview Rekap Presensi
 - **File:** `routes/web.php`
-- **Lokasi:** Di dalam grup `Route::middleware(AdminMiddleware::class)->group(function () { ... });`, tepat di bawah route `bulk-delete` dan **SEBELUM** route `{id}/privilege` (sekitar baris 79–80).
+- **Lokasi:** Di dalam grup `SuperAdminMiddleware` bagian `// Modul Classroom`, tepat di bawah route `admin.classrooms.attendances.export` dan **SEBELUM** `Route::get('/admin/classrooms/{id}', ...)` (sekitar baris 124–128).
 
 **Kode Saat Ini:**
 ```php
-    Route::post('/admin/session-participants', [\App\Http\Controllers\Admin\ExamSessionParticipantController::class, 'store'])->name('admin.session-participants.store');
-    Route::post('/admin/session-participants/new', [\App\Http\Controllers\Admin\ExamSessionParticipantController::class, 'storeNewUser'])->name('admin.session-participants.store-new');
-    Route::post('/admin/session-participants/bulk-delete', [\App\Http\Controllers\Admin\ExamSessionParticipantController::class, 'bulkDestroy'])->name('admin.session-participants.bulk-destroy');
-    Route::patch('/admin/session-participants/{id}/privilege', [\App\Http\Controllers\Admin\ExamSessionParticipantController::class, 'updatePrivilege'])->name('admin.session-participants.update-privilege');
-    Route::delete('/admin/session-participants/{id}', [\App\Http\Controllers\Admin\ExamSessionParticipantController::class, 'destroy'])->name('admin.session-participants.destroy');
+        Route::get('/admin/classrooms/today-schedules', [\App\Http\Controllers\Admin\ClassroomScheduleController::class, 'todaySchedules'])->name('admin.classrooms.today-schedules.index');
+        Route::get('/admin/classrooms/attendances/export', [\App\Http\Controllers\Admin\ClassroomScheduleController::class, 'exportRecap'])->name('admin.classrooms.attendances.export');
+        Route::post('/admin/classrooms', [\App\Http\Controllers\Admin\ClassroomController::class, 'store'])->name('admin.classrooms.store');
 ```
 
-**Ubah Menjadi (tambahkan 1 baris `bulk-privilege`):**
+**Ubah Menjadi (tambahkan 1 baris `attendances/preview`):**
 ```php
-    Route::post('/admin/session-participants', [\App\Http\Controllers\Admin\ExamSessionParticipantController::class, 'store'])->name('admin.session-participants.store');
-    Route::post('/admin/session-participants/new', [\App\Http\Controllers\Admin\ExamSessionParticipantController::class, 'storeNewUser'])->name('admin.session-participants.store-new');
-    Route::post('/admin/session-participants/bulk-delete', [\App\Http\Controllers\Admin\ExamSessionParticipantController::class, 'bulkDestroy'])->name('admin.session-participants.bulk-destroy');
-    Route::post('/admin/session-participants/bulk-privilege', [\App\Http\Controllers\Admin\ExamSessionParticipantController::class, 'bulkUpdatePrivilege'])->name('admin.session-participants.bulk-privilege');
-    Route::patch('/admin/session-participants/{id}/privilege', [\App\Http\Controllers\Admin\ExamSessionParticipantController::class, 'updatePrivilege'])->name('admin.session-participants.update-privilege');
-    Route::delete('/admin/session-participants/{id}', [\App\Http\Controllers\Admin\ExamSessionParticipantController::class, 'destroy'])->name('admin.session-participants.destroy');
+        Route::get('/admin/classrooms/today-schedules', [\App\Http\Controllers\Admin\ClassroomScheduleController::class, 'todaySchedules'])->name('admin.classrooms.today-schedules.index');
+        Route::get('/admin/classrooms/attendances/export', [\App\Http\Controllers\Admin\ClassroomScheduleController::class, 'exportRecap'])->name('admin.classrooms.attendances.export');
+        Route::get('/admin/classrooms/attendances/preview', [\App\Http\Controllers\Admin\ClassroomScheduleController::class, 'previewRecap'])->name('admin.classrooms.attendances.preview');
+        Route::post('/admin/classrooms', [\App\Http\Controllers\Admin\ClassroomController::class, 'store'])->name('admin.classrooms.store');
 ```
+
+**Acceptance Criteria Task 1:**
+- [ ] Route `GET /admin/classrooms/attendances/preview` terdaftar dengan nama `admin.classrooms.attendances.preview` dan berada di dalam `SuperAdminMiddleware`.
+- [ ] Route terdaftar sebelum `/admin/classrooms/{id}`.
 
 ---
 
-### Task 2: Tambahkan Method `bulkUpdatePrivilege` pada Controller
-- **File:** `app/Http/Controllers/Admin/ExamSessionParticipantController.php`
-- **Catatan Import:** Semua class yang dibutuhkan (`Cache`, `DB`, `Validator`, `Rule`, `ExamSessionParticipant`, `Request`) **sudah di-import** di bagian atas file (baris 5–13). **Jangan** menambah import duplikat.
-- **Lokasi:** Tambahkan method `bulkUpdatePrivilege(Request $request)` tepat di bawah method `updatePrivilege(Request $request, $id)` (sebelum `private function generateUniqueCode()`, sekitar baris 199).
+### Task 2: Tambahkan Method `buildPreviewPayload` pada Service Export
+- **File:** `app/Services/ClassroomAttendanceRecapExportService.php`
+- **Catatan Import:** Tidak perlu menambah `use` statement baru.
+- **Lokasi:** Tambahkan method `buildPreviewPayload(...)` tepat di bawah method `buildMatrixData(...)` dan sebelum `buildFilename(...)` (sekitar baris 129–133).
 
 **Tambahkan Method Berikut:**
 ```php
-    public function bulkUpdatePrivilege(Request $request)
+    /**
+     * Membangun payload JSON terstruktur untuk fitur Preview Export Rekap Presensi (Excel / CSV).
+     * Menggunakan buildMatrixData() sebagai single source of truth agar isi preview 100% identik dengan file export.
+     *
+     * @return array{
+     *     format: string,
+     *     start_date: string,
+     *     end_date: string,
+     *     summary: array{
+     *         total_days: int,
+     *         total_mentors: int,
+     *         total_submitted_meetings: int,
+     *         total_submitted_cells: int,
+     *         total_pending_cells: int
+     *     },
+     *     mentors: array<int, array{id: int, name: string, total_meetings: int}>,
+     *     rows: array<int, array{
+     *         day_name: string,
+     *         date: string,
+     *         cells: array<int, array{mentor_id: int, text: string, status: string}>
+     *     }>
+     * }
+     */
+    public function buildPreviewPayload(string $startDate, string $endDate, string $format = 'xlsx'): array
     {
-        if (auth()->user()->role === 'admin') {
-            return $this->errorResponse('Akses Ditolak. Role Admin tidak memiliki izin mengubah privilege peserta.', 403);
-        }
+        $safeFormat = $format === 'csv' ? 'csv' : 'xlsx';
+        $matrix = $this->buildMatrixData($startDate, $endDate);
+        $mentors = $matrix['mentors'];
 
-        $sessionId = $request->input('exam_session_id');
-        $rawParticipantIds = $request->input('participant_ids');
-        $normalizedIds = is_array($rawParticipantIds)
-            ? array_values(array_unique(array_filter(
-                $rawParticipantIds,
-                fn ($id) => is_numeric($id) && (int) $id > 0
-            )))
-            : $rawParticipantIds;
+        $submittedCells = 0;
+        $pendingCells = 0;
+        $rows = [];
 
-        $payload = [
-            'exam_session_id' => $sessionId,
-            'privilege' => $request->input('privilege'),
-            'participant_ids' => is_array($normalizedIds)
-                ? array_map('intval', $normalizedIds)
-                : $normalizedIds,
-        ];
+        foreach ($matrix['rows'] as $row) {
+            $orderedCells = [];
 
-        $validator = Validator::make($payload, [
-            'exam_session_id' => ['required', 'integer', 'exists:exam_sessions,id'],
-            'privilege' => ['required', 'string', 'in:general,premium'],
-            'participant_ids' => ['required', 'array', 'min:1'],
-            'participant_ids.*' => [
-                'integer',
-                Rule::exists('exam_session_participants', 'id')
-                    ->where(fn ($q) => $q->where('exam_session_id', (int) $sessionId)),
-            ],
-        ], [
-            'exam_session_id.required' => 'Sesi ujian wajib ditentukan.',
-            'exam_session_id.exists' => 'Sesi ujian tidak ditemukan.',
-            'privilege.required' => 'Target privilege wajib dipilih.',
-            'privilege.in' => 'Privilege harus bernilai general atau premium.',
-            'participant_ids.required' => 'Pilih minimal 1 peserta yang akan diubah privilege-nya.',
-            'participant_ids.min' => 'Pilih minimal 1 peserta yang akan diubah privilege-nya.',
-            'participant_ids.*.exists' => 'Terdapat peserta yang tidak terdaftar pada sesi ujian ini.',
-        ]);
+            foreach ($mentors as $mentor) {
+                $mentorId = (int) $mentor->id;
+                $cell = $row['cells'][$mentorId] ?? [
+                    'text' => '',
+                    'status' => 'empty',
+                ];
 
-        if ($validator->fails()) {
-            return $this->validationResponse($validator->errors());
-        }
+                if ($cell['status'] === 'submitted') {
+                    $submittedCells++;
+                } elseif ($cell['status'] === 'pending') {
+                    $pendingCells++;
+                }
 
-        $validatedSessionId = (int) $payload['exam_session_id'];
-        $privilege = (string) $payload['privilege'];
-        $participantIds = $payload['participant_ids'];
-
-        $updatedCount = DB::transaction(function () use ($validatedSessionId, $participantIds, $privilege): int {
-            $query = ExamSessionParticipant::where('exam_session_id', $validatedSessionId)
-                ->whereIn('id', $participantIds);
-
-            $matchedCount = (clone $query)->count();
-
-            if ($matchedCount > 0) {
-                $query->update([
-                    'privilege' => $privilege,
-                    'updated_at' => now(),
-                ]);
+                $orderedCells[] = [
+                    'mentor_id' => $mentorId,
+                    'text' => (string) $cell['text'],
+                    'status' => (string) $cell['status'],
+                ];
             }
 
-            return $matchedCount;
-        });
-
-        if ($updatedCount > 0) {
-            Cache::forget("admin_session_detail_{$validatedSessionId}");
+            $rows[] = [
+                'day_name' => $row['day_name'],
+                'date' => $row['date'],
+                'cells' => $orderedCells,
+            ];
         }
 
-        $privilegeLabel = ucfirst($privilege);
+        $mentorPayload = [];
+        foreach ($mentors as $mentor) {
+            $mentorId = (int) $mentor->id;
+            $mentorPayload[] = [
+                'id' => $mentorId,
+                'name' => (string) $mentor->name,
+                'total_meetings' => (int) ($matrix['totals'][$mentorId] ?? 0),
+            ];
+        }
 
-        return $this->successResponse([
-            'updated_count' => $updatedCount,
-            'privilege' => $privilege,
-        ], "Privilege {$updatedCount} peserta berhasil diubah menjadi {$privilegeLabel}");
+        return [
+            'format' => $safeFormat,
+            'start_date' => $startDate,
+            'end_date' => $endDate,
+            'summary' => [
+                'total_days' => count($rows),
+                'total_mentors' => count($mentorPayload),
+                'total_submitted_meetings' => (int) array_sum($matrix['totals']),
+                'total_submitted_cells' => $submittedCells,
+                'total_pending_cells' => $pendingCells,
+            ],
+            'mentors' => $mentorPayload,
+            'rows' => $rows,
+        ];
     }
 ```
 
-#### Checkpoint 1 (Verifikasi Backend Route & Syntax)
-Jalankan perintah berikut di terminal:
-```bash
-php -l routes/web.php && php -l app/Http/Controllers/Admin/ExamSessionParticipantController.php && php artisan route:list --path=session-participants
-```
-**Kriteria Lulus:**
-- Tidak ada syntax error pada kedua file PHP.
-- Output `route:list` menampilkan `POST admin/session-participants/bulk-privilege` dengan nama `admin.session-participants.bulk-privilege` mengarah ke `ExamSessionParticipantController@bulkUpdatePrivilege`.
+**Acceptance Criteria Task 2:**
+- [ ] `buildPreviewPayload()` memanggil `buildMatrixData()` tanpa menduplikasi query database.
+- [ ] Daftar `mentors` dan `rows[].cells` selalu berbentuk array 0-indexed dengan urutan identik.
+- [ ] `summary` menghitung `total_days`, `total_mentors`, `total_submitted_meetings`, `total_submitted_cells`, dan `total_pending_cells` secara akurat.
 
 ---
 
-### Task 3: Tambahkan UI Tombol, Modal, Sinkronisasi State, dan JavaScript di Halaman Detail Sesi
-- **File:** `resources/views/admin/sessions/show.blade.php`
-- Terdapat **5 sub-edit kecil yang terpisah jelas** di dalam file ini. Kerjakan berurutan dari 3.1 sampai 3.5.
+### Task 3: Tambahkan Method `previewRecap` & Helper Validasi pada Controller
+- **File:** `app/Http/Controllers/Admin/ClassroomScheduleController.php`
+- **Catatan Import:** Semua class yang dibutuhkan (`Carbon`, `ClassroomAttendanceRecapExportService`, `Request`, `Validator`, `ResponseTrait`) **sudah di-import** di bagian atas file (baris 10–21). **Jangan** menambahkan import duplikat.
+- **Lokasi:** Method `exportRecap(...)` berada di sekitar baris 82–126.
 
-#### Sub-Edit 3.1: Tambahkan Selector `#bulkPrivilegeModal` di Block `<style>`
-- **Lokasi:** Baris 17–29 di `resources/views/admin/sessions/show.blade.php`.
+**Kode Saat Ini (baris 82–126):**
+```php
+    /**
+     * Export rekap presensi semua classroom & mentor (format matriks Excel/CSV) sesuai rentang tanggal.
+     */
+    public function exportRecap(Request $request, ClassroomAttendanceRecapExportService $exportService)
+    {
+        $validator = Validator::make($request->all(), [
+            'format' => ['nullable', 'in:csv,xlsx'],
+            'start_date' => ['required', 'date_format:Y-m-d'],
+            'end_date' => ['required', 'date_format:Y-m-d', 'after_or_equal:start_date'],
+        ], [
+            'format.in' => 'Format export harus csv atau xlsx.',
+            'start_date.required' => 'Tanggal mulai wajib diisi.',
+            'start_date.date_format' => 'Format tanggal mulai harus YYYY-MM-DD.',
+            'end_date.required' => 'Tanggal akhir wajib diisi.',
+            'end_date.date_format' => 'Format tanggal akhir harus YYYY-MM-DD.',
+            'end_date.after_or_equal' => 'Tanggal akhir harus sama atau setelah tanggal mulai.',
+        ]);
 
-**Kode Saat Ini:**
-```css
-    #participantModal .form-input,
-    #newUserModal .form-input,
-    #bulkDeleteModal .form-input,
-    #participantModal select.form-input,
-    #newUserModal select.form-input,
-    #bulkDeleteModal select.form-input,
-    #participantModal input,
-    #newUserModal input,
-    #bulkDeleteModal input {
-        background: #ffffff !important;
-        color: #0f172a !important;
-        border: 1px solid var(--glass-border) !important;
+        $validator->after(function (\Illuminate\Validation\Validator $v) use ($request) {
+            if ($v->errors()->has('start_date') || $v->errors()->has('end_date')) {
+                return;
+            }
+
+            $start = Carbon::createFromFormat('Y-m-d', (string) $request->input('start_date'))->startOfDay();
+            $end = Carbon::createFromFormat('Y-m-d', (string) $request->input('end_date'))->startOfDay();
+
+            if ($start->diffInDays($end) > 366) {
+                $v->errors()->add('end_date', 'Rentang tanggal export maksimal 366 hari.');
+            }
+        });
+
+        $validated = $validator->validate();
+
+        $format = $validated['format'] ?? 'xlsx';
+        $startDate = $validated['start_date'];
+        $endDate = $validated['end_date'];
+
+        if ($format === 'csv') {
+            return $exportService->exportCsv($startDate, $endDate);
+        }
+
+        return $exportService->exportXlsx($startDate, $endDate);
     }
 ```
 
-**Ubah Menjadi:**
-```css
-    #participantModal .form-input,
-    #newUserModal .form-input,
-    #bulkDeleteModal .form-input,
-    #bulkPrivilegeModal .form-input,
-    #participantModal select.form-input,
-    #newUserModal select.form-input,
-    #bulkDeleteModal select.form-input,
-    #bulkPrivilegeModal select.form-input,
-    #participantModal input,
-    #newUserModal input,
-    #bulkDeleteModal input,
-    #bulkPrivilegeModal input {
-        background: #ffffff !important;
-        color: #0f172a !important;
-        border: 1px solid var(--glass-border) !important;
+**Ubah Menjadi (refactor ke `makeRecapValidator()` + tambahkan `previewRecap()`):**
+```php
+    /**
+     * Export rekap presensi semua classroom & mentor (format matriks Excel/CSV) sesuai rentang tanggal.
+     */
+    public function exportRecap(Request $request, ClassroomAttendanceRecapExportService $exportService)
+    {
+        $validated = $this->makeRecapValidator($request)->validate();
+
+        $format = $validated['format'] ?? 'xlsx';
+        $startDate = $validated['start_date'];
+        $endDate = $validated['end_date'];
+
+        if ($format === 'csv') {
+            return $exportService->exportCsv($startDate, $endDate);
+        }
+
+        return $exportService->exportXlsx($startDate, $endDate);
+    }
+
+    /**
+     * Mengembalikan data preview matriks rekap presensi (JSON) untuk ditampilkan di dalam modal sebelum download.
+     */
+    public function previewRecap(Request $request, ClassroomAttendanceRecapExportService $exportService)
+    {
+        $validator = $this->makeRecapValidator($request);
+
+        if ($validator->fails()) {
+            return $this->validationResponse(
+                $validator->errors(),
+                $validator->errors()->first() ?: 'Parameter preview tidak valid.'
+            );
+        }
+
+        $validated = $validator->validated();
+        $format = $validated['format'] ?? 'xlsx';
+        $startDate = $validated['start_date'];
+        $endDate = $validated['end_date'];
+
+        $payload = $exportService->buildPreviewPayload($startDate, $endDate, $format);
+
+        return $this->successResponse($payload, 'Preview rekap presensi berhasil dimuat.');
+    }
+
+    /**
+     * Validator bersama untuk endpoint export & preview rekap presensi classroom.
+     */
+    private function makeRecapValidator(Request $request): \Illuminate\Validation\Validator
+    {
+        $validator = Validator::make($request->all(), [
+            'format' => ['nullable', 'in:csv,xlsx'],
+            'start_date' => ['required', 'date_format:Y-m-d'],
+            'end_date' => ['required', 'date_format:Y-m-d', 'after_or_equal:start_date'],
+        ], [
+            'format.in' => 'Format export harus csv atau xlsx.',
+            'start_date.required' => 'Tanggal mulai wajib diisi.',
+            'start_date.date_format' => 'Format tanggal mulai harus YYYY-MM-DD.',
+            'end_date.required' => 'Tanggal akhir wajib diisi.',
+            'end_date.date_format' => 'Format tanggal akhir harus YYYY-MM-DD.',
+            'end_date.after_or_equal' => 'Tanggal akhir harus sama atau setelah tanggal mulai.',
+        ]);
+
+        $validator->after(function (\Illuminate\Validation\Validator $v) use ($request) {
+            if ($v->errors()->has('start_date') || $v->errors()->has('end_date')) {
+                return;
+            }
+
+            $start = Carbon::createFromFormat('Y-m-d', (string) $request->input('start_date'))->startOfDay();
+            $end = Carbon::createFromFormat('Y-m-d', (string) $request->input('end_date'))->startOfDay();
+
+            if ($start->diffInDays($end) > 366) {
+                $v->errors()->add('end_date', 'Rentang tanggal export maksimal 366 hari.');
+            }
+        });
+
+        return $validator;
     }
 ```
 
-#### Sub-Edit 3.2: Tambahkan Tombol **Ubah Privilege Massal** pada Header Daftar Peserta
-- **Lokasi:** Baris 174–192 di `resources/views/admin/sessions/show.blade.php`.
-- Tambahkan `flex-wrap: wrap;` pada wrapper tombol agar tetap rapi di layar laptop kecil, lalu tambahkan tombol **Ubah Privilege Massal** di dalam blok `@if(auth()->user()->role !== 'admin')`.
+**Acceptance Criteria Task 3:**
+- [ ] `exportRecap()` tetap berfungsi identik seperti sebelumnya (termasuk redirect + session errors jika dipanggil tanpa `Accept: application/json`).
+- [ ] `previewRecap()` mengembalikan JSON `200` dengan struktur `status: 'success'` dan `data` dari `buildPreviewPayload()`.
+- [ ] `previewRecap()` mengembalikan JSON `422` saat tanggal kosong, `end_date < start_date`, format tidak valid, atau rentang `> 366` hari.
 
-**Kode Saat Ini:**
-```html
-        <div class="flex-stack-mobile" style="display: flex; gap: 12px; align-items: center;">
-            <div style="position: relative; width: 250px;">
-                <i class="fas fa-search" style="position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: var(--text-secondary); font-size: 0.8rem;"></i>
-                <input type="text" id="participantSearch" class="form-input" placeholder="Cari nama peserta..." style="padding-left: 36px; margin-bottom: 0; font-size: 0.85rem; height: 38px;">
-            </div>
-
-            @if(auth()->user()->role !== 'admin')
-            <button type="button" class="btn-primary" onclick="openBulkDeleteModal()" style="height: 38px; font-size: 0.85rem; background: rgba(239, 68, 68, 0.1); border: 1px solid #ef4444; color: #dc2626;">
-                <i class="fas fa-trash-alt"></i> Hapus Massal
-            </button>
-            <button class="btn-primary" onclick="openNewUserModal()" style="height: 38px; font-size: 0.85rem; background: transparent; border: 1px solid var(--accent); color: var(--accent);">
-                <i class="fas fa-plus"></i> Buat Peserta Baru
-            </button>
-            <button class="btn-primary" onclick="openParticipantModal()" style="height: 38px; font-size: 0.85rem;">
-                <i class="fas fa-user-plus"></i> Tambah Peserta
-            </button>
-            @endif
-        </div>
+#### Checkpoint 1 (Verifikasi Backend Syntax, Route & Regresi Export)
+Jalankan perintah berikut di terminal:
+```bash
+php -l routes/web.php
+php -l app/Services/ClassroomAttendanceRecapExportService.php
+php -l app/Http/Controllers/Admin/ClassroomScheduleController.php
+php artisan route:list --path=admin/classrooms/attendances
+php artisan test tests/Feature/AdminClassroomRecapExportTest.php
 ```
+**Kriteria Lulus:**
+- Tidak ada syntax error pada ketiga file PHP.
+- `route:list` menampilkan `GET admin/classrooms/attendances/export` dan `GET admin/classrooms/attendances/preview`.
+- Seluruh test pada `AdminClassroomRecapExportTest.php` tetap hijau (**0 failed**).
 
-**Ubah Menjadi:**
+---
+
+### Task 4: Perbarui Modal Export (UI Tombol Preview, Tabel Preview, CSS & JavaScript)
+- **File:** `resources/views/admin/classrooms/index.blade.php`
+- Terdapat **3 sub-edit terpisah** di file ini. Kerjakan berurutan dari 4.1 sampai 4.3.
+
+#### Sub-Edit 4.1: Perbarui Markup Modal `#exportAttendanceModal`
+- **Lokasi:** Baris 177–247 di `resources/views/admin/classrooms/index.blade.php`.
+- **Perubahan utama:**
+  1. Ganti inline `max-width: 500px;` menjadi class `export-modal-content` + `id="exportAttendanceModalContent"` agar bisa melebar saat preview aktif.
+  2. Susun `Tanggal Mulai` dan `Tanggal Akhir` dalam 2 kolom (`.export-date-grid`) agar ruang vertikal modal tetap lega saat preview dibuka.
+  3. Tambahkan section `#exportPreviewSection` (header ringkasan, stale notice, loading, error, dan wrapper tabel `#exportPreviewTable`).
+  4. Tambahkan tombol **`#previewExportBtn`** (*Preview*) di footer modal berdampingan dengan tombol **Batal** dan **Download Excel / Download CSV**.
+
+**Kode Saat Ini (baris 177–247):**
 ```html
-        <div class="flex-stack-mobile" style="display: flex; gap: 12px; align-items: center; flex-wrap: wrap;">
-            <div style="position: relative; width: 250px;">
-                <i class="fas fa-search" style="position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: var(--text-secondary); font-size: 0.8rem;"></i>
-                <input type="text" id="participantSearch" class="form-input" placeholder="Cari nama peserta..." style="padding-left: 36px; margin-bottom: 0; font-size: 0.85rem; height: 38px;">
-            </div>
-
-            @if(auth()->user()->role !== 'admin')
-            <button type="button" class="btn-primary" onclick="openBulkPrivilegeModal()" style="height: 38px; font-size: 0.85rem; background: rgba(234, 179, 8, 0.12); border: 1px solid #eab308; color: #b45309;">
-                <i class="fas fa-crown"></i> Ubah Privilege Massal
-            </button>
-            <button type="button" class="btn-primary" onclick="openBulkDeleteModal()" style="height: 38px; font-size: 0.85rem; background: rgba(239, 68, 68, 0.1); border: 1px solid #ef4444; color: #dc2626;">
-                <i class="fas fa-trash-alt"></i> Hapus Massal
-            </button>
-            <button class="btn-primary" onclick="openNewUserModal()" style="height: 38px; font-size: 0.85rem; background: transparent; border: 1px solid var(--accent); color: var(--accent);">
-                <i class="fas fa-plus"></i> Buat Peserta Baru
-            </button>
-            <button class="btn-primary" onclick="openParticipantModal()" style="height: 38px; font-size: 0.85rem;">
-                <i class="fas fa-user-plus"></i> Tambah Peserta
-            </button>
-            @endif
-        </div>
-```
-
-#### Sub-Edit 3.3: Tambahkan Markup Modal `#bulkPrivilegeModal`
-- **Lokasi:** Di dalam blok `@if(auth()->user()->role !== 'admin')`, tepat **setelah** penutup `<!-- Bulk Delete Participants Modal -->` (`</div>` sebelum `@endif`, sekitar baris 441–443).
-- **PENTING:** Pastikan modal berada **di dalam** `@if(auth()->user()->role !== 'admin')` agar tidak ikut di-render bagi role `admin` (read-only).
-
-**Tambahkan HTML Berikut Tepat Sebelum `@endif` (baris 443):**
-```html
-<!-- Bulk Update Privilege Participants Modal -->
-<div class="modal-overlay" id="bulkPrivilegeModal">
-    <div class="modal-content glass animate-fade-in" style="max-width: 780px; width: 92%;">
-        <div class="modal-header">
+<!-- Modal Filter Export Rekap Presensi (Excel / CSV) -->
+<div class="modal-overlay" id="exportAttendanceModal">
+    <div class="modal-content glass animate-fade-in" style="max-width: 500px; width: 92%; text-align: left;">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 18px;">
             <div>
-                <h3 style="margin: 0; color: #b45309;"><i class="fas fa-crown" style="margin-right: 8px;"></i>Ubah Privilege Peserta Massal</h3>
-                <p style="font-size: 0.82rem; color: var(--text-secondary); margin: 4px 0 0 0;">
-                    Pilih peserta pada sesi <strong>{{ $session->name }}</strong> lalu tentukan privilege tujuan (<strong>General</strong> atau <strong>Premium</strong>).
+                <h3 id="exportModalTitle" style="font-family: 'Outfit', sans-serif; margin: 0;">Export Rekap Presensi</h3>
+                <p style="color: var(--text-secondary); font-size: 0.85rem; margin: 4px 0 0 0;">
+                    Pilih rentang tanggal pertemuan untuk diekspor (baris = tanggal, kolom = mentor).
                 </p>
             </div>
-            <button type="button" class="close-modal" onclick="closeBulkPrivilegeModal()">&times;</button>
+            <button type="button" class="btn-icon" onclick="closeExportAttendanceModal()" title="Tutup">
+                <i class="fas fa-times"></i>
+            </button>
         </div>
 
-        <div style="margin-bottom: 16px;">
-            <!-- Pilihan Target Privilege -->
-            <div class="session-detail-soft-panel" style="border-radius: 10px; padding: 14px 16px; margin-bottom: 14px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
-                <label for="bulkPrivilegeTarget" style="font-size: 0.88rem; font-weight: 600; color: var(--text-primary); margin: 0;">
-                    <i class="fas fa-sliders-h" style="margin-right: 6px; color: #b45309;"></i>Ubah Privilege Terpilih Menjadi:
-                </label>
-                <select id="bulkPrivilegeTarget"
-                        name="privilege"
-                        class="form-input"
-                        onchange="updateBulkPrivilegeSelectedCount()"
-                        style="width: auto; min-width: 280px; margin-bottom: 0; height: 38px; font-size: 0.86rem; font-weight: 600;">
-                    <option value="premium">Premium (Pembahasan, Analisa AI &amp; Retake)</option>
-                    <option value="general">General (Akses Standar)</option>
-                </select>
+        <form id="exportAttendanceForm" onsubmit="submitExportAttendance(event)">
+            <input type="hidden" id="exportFormatInput" name="format" value="xlsx">
+
+            <div class="form-group">
+                <label for="exportStartDate">Tanggal Mulai <span style="color: #ef4444;">*</span></label>
+                <input type="date"
+                       id="exportStartDate"
+                       name="start_date"
+                       class="form-input"
+                       value="{{ $defaultExportStartDate }}"
+                       required>
             </div>
 
-            <!-- Pencarian & Filter Privilege Saat Ini -->
-            <div style="display: flex; gap: 10px; margin-bottom: 14px; flex-wrap: wrap;">
-                <div style="position: relative; flex: 1; min-width: 220px;">
-                    <i class="fas fa-search" style="position: absolute; left: 16px; top: 50%; transform: translateY(-50%); color: var(--text-secondary);"></i>
-                    <input type="text"
-                           id="bulkPrivilegeSearchInput"
-                           class="form-input"
-                           placeholder="Cari nama, kode akses, email, atau WhatsApp peserta..."
-                           style="padding-left: 44px; margin-bottom: 0;">
-                </div>
-                <select id="bulkPrivilegeFilter"
-                        class="form-input"
-                        style="width: 190px; margin-bottom: 0; font-size: 0.85rem;">
-                    <option value="all">Semua Privilege</option>
-                    <option value="general">Hanya General</option>
-                    <option value="premium">Hanya Premium</option>
-                </select>
+            <div class="form-group">
+                <label for="exportEndDate">Tanggal Akhir <span style="color: #ef4444;">*</span></label>
+                <input type="date"
+                       id="exportEndDate"
+                       name="end_date"
+                       class="form-input"
+                       value="{{ $defaultExportEndDate }}"
+                       required>
+                <small style="color: var(--text-secondary); display: block; margin-top: 4px;">
+                    Rentang maksimal 366 hari. Baris paling bawah berisi <strong>TOTAL PERTEMUAN</strong> per mentor.
+                </small>
             </div>
 
-            <!-- Select All, Reset & Counter -->
-            <div style="display: flex; justify-content: space-between; align-items: center; padding: 0 8px; flex-wrap: wrap; gap: 10px;">
-                <label style="display: flex; align-items: center; gap: 8px; font-size: 0.9rem; cursor: pointer; margin-bottom: 0;">
-                    <input type="checkbox" id="selectAllBulkPrivilege" onchange="toggleSelectAllBulkPrivilege(this)">
-                    <span>Pilih Semua yang Tampil</span>
-                </label>
-                <div style="display: flex; align-items: center; gap: 12px;">
-                    <button type="button" onclick="clearBulkPrivilegeSelection()" style="background: none; border: none; color: var(--text-secondary); font-size: 0.82rem; cursor: pointer; text-decoration: underline;">
-                        Reset Pilihan
-                    </button>
-                    <div id="bulkPrivilegeSelectedCount" style="font-size: 0.85rem; color: #b45309; font-weight: 600;">0 peserta dipilih</div>
-                </div>
-            </div>
-        </div>
-
-        <form id="bulkPrivilegeForm" onsubmit="submitBulkPrivilegeParticipants(event)">
-            <div style="max-height: 360px; overflow-y: auto; border: 1px solid var(--glass-border); border-radius: 12px; margin-bottom: 20px;">
-                <div class="table-responsive">
-                    <table class="data-table" style="margin-bottom: 0;">
-                        <thead>
-                            <tr>
-                                <th style="width: 50px; text-align: center;">PILIH</th>
-                                <th style="width: 120px;">KODE AKSES</th>
-                                <th>NAMA PESERTA</th>
-                                <th style="width: 140px;">WHATSAPP</th>
-                                <th style="width: 120px;">PRIVILEGE SAAT INI</th>
-                            </tr>
-                        </thead>
-                        <tbody id="bulkPrivilegeListBody">
-                            <!-- Rendered dynamically by JS from allParticipants -->
-                        </tbody>
-                    </table>
+            <div id="exportColorLegend" style="padding: 12px 14px; border-radius: 10px; background: #f8fafc; border: 1px solid var(--glass-border); margin-bottom: 18px; font-size: 0.82rem; color: var(--text-secondary);">
+                <div style="font-weight: 600; color: var(--text-primary); margin-bottom: 6px;">Keterangan Warna Excel:</div>
+                <div style="display: flex; gap: 14px; flex-wrap: wrap; align-items: center;">
+                    <span style="display: inline-flex; align-items: center; gap: 6px;">
+                        <span style="width: 14px; height: 14px; border-radius: 4px; background: #bbf7d0; border: 1px solid #86efac; display: inline-block;"></span>
+                        Sudah Presensi
+                    </span>
+                    <span style="display: inline-flex; align-items: center; gap: 6px;">
+                        <span style="width: 14px; height: 14px; border-radius: 4px; background: #fef08a; border: 1px solid #fde047; display: inline-block;"></span>
+                        Ada Jadwal (Belum Presensi)
+                    </span>
                 </div>
             </div>
 
-            <div style="display: flex; gap: 12px; justify-content: flex-end;">
-                <button type="button" class="btn-primary" style="background: #ffffff; border: 1px solid var(--glass-border); color: var(--text-primary);" onclick="closeBulkPrivilegeModal()">Batal</button>
-                <button type="submit" class="btn-primary" id="submitBulkPrivilegeBtn" style="background: #d97706;" disabled>
-                    <i class="fas fa-crown"></i> Ubah ke Premium
+            <div style="display: flex; justify-content: flex-end; gap: 10px;">
+                <button type="button"
+                        class="btn-primary"
+                        style="background: #ffffff; color: var(--text-primary); border: 1px solid var(--glass-border);"
+                        onclick="closeExportAttendanceModal()">
+                    Batal
+                </button>
+                <button type="submit" id="confirmExportBtn" class="btn-primary" style="background: #059669;">
+                    <i class="fas fa-download"></i> Download Excel
                 </button>
             </div>
         </form>
@@ -479,314 +531,807 @@ php -l routes/web.php && php -l app/Http/Controllers/Admin/ExamSessionParticipan
 </div>
 ```
 
-#### Sub-Edit 3.4: Sinkronkan Array `allParticipants` pada `updateParticipantPrivilege()` Eksisting
-- **Lokasi:** Baris 1094–1126 di `resources/views/admin/sessions/show.blade.php`.
-- **Tujuan:** Saat admin mengubah privilege 1 peserta lewat dropdown di tabel, nilai `p.privilege` pada array JS `allParticipants` ikut ter-update. Dengan begitu, jika admin langsung membuka modal **Ubah Privilege Massal** atau pindah halaman pagination, status privilege terbaru tetap akurat (tidak stale).
+**Ubah Menjadi:**
+```html
+<!-- Modal Filter Export Rekap Presensi (Excel / CSV) + Preview -->
+<div class="modal-overlay" id="exportAttendanceModal">
+    <div class="modal-content glass animate-fade-in export-modal-content" id="exportAttendanceModalContent" style="text-align: left;">
+        <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 18px;">
+            <div>
+                <h3 id="exportModalTitle" style="font-family: 'Outfit', sans-serif; margin: 0;">Export Rekap Presensi</h3>
+                <p style="color: var(--text-secondary); font-size: 0.85rem; margin: 4px 0 0 0;">
+                    Pilih rentang tanggal pertemuan untuk melihat pratinjau atau mengekspor data (baris = tanggal, kolom = mentor).
+                </p>
+            </div>
+            <button type="button" class="btn-icon" onclick="closeExportAttendanceModal()" title="Tutup" style="flex-shrink: 0;">
+                <i class="fas fa-times"></i>
+            </button>
+        </div>
 
-**Kode Saat Ini (baris 1106–1116):**
+        <form id="exportAttendanceForm" onsubmit="submitExportAttendance(event)">
+            <input type="hidden" id="exportFormatInput" name="format" value="xlsx">
+
+            <div class="export-date-grid">
+                <div class="form-group" style="margin-bottom: 0;">
+                    <label for="exportStartDate">Tanggal Mulai <span style="color: #ef4444;">*</span></label>
+                    <input type="date"
+                           id="exportStartDate"
+                           name="start_date"
+                           class="form-input"
+                           value="{{ $defaultExportStartDate }}"
+                           required>
+                </div>
+
+                <div class="form-group" style="margin-bottom: 0;">
+                    <label for="exportEndDate">Tanggal Akhir <span style="color: #ef4444;">*</span></label>
+                    <input type="date"
+                           id="exportEndDate"
+                           name="end_date"
+                           class="form-input"
+                           value="{{ $defaultExportEndDate }}"
+                           required>
+                </div>
+            </div>
+
+            <small style="color: var(--text-secondary); display: block; margin: 8px 0 14px 0;">
+                Rentang maksimal 366 hari. Baris paling bawah berisi <strong>TOTAL PERTEMUAN</strong> per mentor.
+            </small>
+
+            <div id="exportColorLegend" style="padding: 12px 14px; border-radius: 10px; background: #f8fafc; border: 1px solid var(--glass-border); margin-bottom: 16px; font-size: 0.82rem; color: var(--text-secondary);">
+                <div style="font-weight: 600; color: var(--text-primary); margin-bottom: 6px;">Keterangan Warna Excel:</div>
+                <div style="display: flex; gap: 14px; flex-wrap: wrap; align-items: center;">
+                    <span style="display: inline-flex; align-items: center; gap: 6px;">
+                        <span style="width: 14px; height: 14px; border-radius: 4px; background: #bbf7d0; border: 1px solid #86efac; display: inline-block;"></span>
+                        Sudah Presensi
+                    </span>
+                    <span style="display: inline-flex; align-items: center; gap: 6px;">
+                        <span style="width: 14px; height: 14px; border-radius: 4px; background: #fef08a; border: 1px solid #fde047; display: inline-block;"></span>
+                        Ada Jadwal (Belum Presensi)
+                    </span>
+                </div>
+            </div>
+
+            <!-- Area Preview Matriks Rekap Presensi -->
+            <div id="exportPreviewSection" style="display: none; margin-bottom: 18px;">
+                <div class="export-preview-header">
+                    <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                        <span id="exportPreviewModeBadge" class="badge" style="background: rgba(5, 150, 105, 0.12); color: #047857; font-weight: 600;">
+                            Preview Excel (.xlsx)
+                        </span>
+                        <div id="exportPreviewSummary" class="export-preview-summary"></div>
+                    </div>
+                    <button type="button"
+                            onclick="resetExportPreview()"
+                            style="background: none; border: none; color: var(--text-secondary); font-size: 0.82rem; cursor: pointer; text-decoration: underline; padding: 2px 4px;">
+                        Tutup Preview
+                    </button>
+                </div>
+
+                <!-- Peringatan jika tanggal diubah setelah preview dimuat -->
+                <div id="exportPreviewStaleNotice" class="export-preview-stale" style="display: none;">
+                    <span>
+                        <i class="fas fa-info-circle" style="margin-right: 6px;"></i>
+                        Rentang tanggal berubah. Klik <strong>Preview</strong> untuk memperbarui data pratinjau.
+                    </span>
+                    <button type="button"
+                            onclick="loadExportAttendancePreview()"
+                            class="export-preview-refresh-btn">
+                        <i class="fas fa-sync-alt"></i> Perbarui Preview
+                    </button>
+                </div>
+
+                <!-- State Loading -->
+                <div id="exportPreviewLoading" class="export-preview-state" style="display: none;">
+                    <i class="fas fa-spinner fa-spin" style="font-size: 1.2rem; color: var(--accent); margin-right: 8px;"></i>
+                    <span>Memuat preview rekap presensi...</span>
+                </div>
+
+                <!-- State Error -->
+                <div id="exportPreviewError" class="export-preview-state is-error" style="display: none;"></div>
+
+                <!-- Tabel Matriks Preview -->
+                <div id="exportPreviewTableWrapper" class="export-preview-table-wrapper" style="display: none;">
+                    <table id="exportPreviewTable" class="export-preview-table"></table>
+                </div>
+            </div>
+
+            <div style="display: flex; justify-content: flex-end; gap: 10px; flex-wrap: wrap;">
+                <button type="button"
+                        class="btn-primary"
+                        style="background: #ffffff; color: var(--text-primary); border: 1px solid var(--glass-border);"
+                        onclick="closeExportAttendanceModal()">
+                    Batal
+                </button>
+                <button type="button"
+                        id="previewExportBtn"
+                        class="btn-primary"
+                        style="background: #eff6ff; color: #1d4ed8; border: 1px solid #93c5fd;"
+                        onclick="loadExportAttendancePreview()">
+                    <i class="fas fa-eye"></i> Preview
+                </button>
+                <button type="submit" id="confirmExportBtn" class="btn-primary" style="background: #059669;">
+                    <i class="fas fa-download"></i> Download Excel
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+```
+
+#### Sub-Edit 4.2: Tambahkan CSS untuk Modal Expandable & Tabel Preview Matriks
+- **Lokasi:** Di dalam tag `<style>` pada `resources/views/admin/classrooms/index.blade.php` (tepat sebelum tag penutup `</style>`, sekitar baris 301).
+- **Tujuan:** Menangani lebar modal normal vs expanded, grid tanggal responsif, sticky header/footer/kolom kiri, serta pewarnaan sel Excel vs mode teks polos CSV tanpa bentrok dengan `.data-table`.
+
+**Tambahkan CSS Berikut Tepat Sebelum `</style>`:**
+```css
+    /* Export Modal & Preview Matrix Styles */
+    .export-modal-content {
+        width: 92%;
+        max-width: 540px;
+        transition: max-width 0.25s ease;
+    }
+    .export-modal-content.is-expanded {
+        width: 95%;
+        max-width: 1120px;
+    }
+    .export-date-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 14px;
+    }
+    @media (max-width: 640px) {
+        .export-date-grid {
+            grid-template-columns: 1fr;
+        }
+    }
+    .export-preview-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
+        margin-bottom: 10px;
+    }
+    .export-preview-summary {
+        display: flex;
+        gap: 8px;
+        flex-wrap: wrap;
+        font-size: 0.78rem;
+        color: var(--text-secondary);
+    }
+    .export-preview-pill {
+        background: #f1f5f9;
+        color: #334155;
+        padding: 3px 9px;
+        border-radius: 999px;
+        font-weight: 600;
+    }
+    .export-preview-stale {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
+        padding: 10px 12px;
+        margin-bottom: 10px;
+        border-radius: 8px;
+        background: #fffbeb;
+        border: 1px solid #fcd34d;
+        color: #92400e;
+        font-size: 0.82rem;
+    }
+    .export-preview-refresh-btn {
+        background: #ffffff;
+        color: #92400e;
+        border: 1px solid #f59e0b;
+        border-radius: 6px;
+        padding: 4px 10px;
+        font-size: 0.78rem;
+        font-weight: 600;
+        cursor: pointer;
+    }
+    .export-preview-refresh-btn:hover {
+        background: #fef3c7;
+    }
+    .export-preview-state {
+        padding: 28px 16px;
+        border-radius: 10px;
+        border: 1px solid var(--glass-border);
+        background: #f8fafc;
+        text-align: center;
+        color: var(--text-secondary);
+        font-size: 0.88rem;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+    }
+    .export-preview-state.is-error {
+        background: #fef2f2;
+        border-color: #fecaca;
+        color: #b91c1c;
+    }
+    .export-preview-table-wrapper {
+        max-height: 400px;
+        overflow: auto;
+        border: 1px solid #cbd5e1;
+        border-radius: 10px;
+        background: #ffffff;
+    }
+    .export-preview-table {
+        width: 100%;
+        border-collapse: separate;
+        border-spacing: 0;
+        font-size: 0.8rem;
+        color: #0f172a;
+    }
+    .export-preview-table thead {
+        position: sticky;
+        top: 0;
+        z-index: 4;
+    }
+    .export-preview-table tfoot {
+        position: sticky;
+        bottom: 0;
+        z-index: 4;
+    }
+    .export-preview-table th,
+    .export-preview-table td {
+        padding: 7px 10px;
+        border-right: 1px solid #cbd5e1;
+        border-bottom: 1px solid #cbd5e1;
+        vertical-align: middle;
+    }
+    .export-preview-table thead th {
+        background: #e2e8f0;
+        color: #0f172a;
+        font-weight: 700;
+        text-align: center;
+        white-space: nowrap;
+    }
+    .export-preview-table .col-day {
+        min-width: 88px;
+        width: 88px;
+        text-align: center;
+        white-space: nowrap;
+    }
+    .export-preview-table .col-date {
+        min-width: 108px;
+        width: 108px;
+        text-align: center;
+        white-space: nowrap;
+    }
+    .export-preview-table .col-mentor {
+        min-width: 155px;
+    }
+    .export-preview-table .sticky-col-day {
+        position: sticky;
+        left: 0;
+        z-index: 2;
+        background: #ffffff;
+    }
+    .export-preview-table .sticky-col-date {
+        position: sticky;
+        left: 88px;
+        z-index: 2;
+        background: #ffffff;
+    }
+    .export-preview-table thead .sticky-col-day,
+    .export-preview-table thead .sticky-col-date {
+        z-index: 6;
+        background: #e2e8f0;
+    }
+    .export-preview-table tfoot td {
+        background: #f1f5f9;
+        color: #0f172a;
+        font-weight: 700;
+        text-align: center;
+        border-top: 2px solid #94a3b8;
+    }
+    .export-preview-table tfoot .sticky-col-day,
+    .export-preview-table tfoot .sticky-col-date {
+        z-index: 5;
+        background: #f1f5f9;
+    }
+    /* Mode Excel: Pewarnaan sel hijau & kuning sesuai SimpleXlsxBuilder */
+    .export-preview-table.mode-xlsx td.cell-submitted {
+        background: #bbf7d0;
+        color: #166534;
+        font-weight: 500;
+    }
+    .export-preview-table.mode-xlsx td.cell-pending {
+        background: #fef08a;
+        color: #854d0e;
+        font-weight: 500;
+    }
+    .export-preview-table.mode-xlsx td.cell-empty {
+        background: #ffffff;
+    }
+    /* Mode CSV: Teks polos tanpa warna sel */
+    .export-preview-table.mode-csv td.cell-mentor {
+        background: #ffffff;
+        color: #0f172a;
+    }
+```
+
+#### Sub-Edit 4.3: Perbarui JavaScript Export & Tambahkan Logika Preview
+- **Lokasi:** Baris 347–419 di `resources/views/admin/classrooms/index.blade.php` (dari `const exportRecapBaseUrl = ...` sampai akhir tag `</script>`).
+
+**Kode Saat Ini (baris 347–419):**
 ```javascript
-            if (data.status === 'success') {
-                showToast(data.message);
-                // Update select color
-                const selectElement = document.querySelector(`select[onchange="updateParticipantPrivilege(${participantId}, this.value)"]`);
-                if (privilege === 'premium') {
-                    selectElement.style.backgroundColor = 'rgba(234, 179, 8, 0.1)';
-                    selectElement.style.color = '#eab308';
-                } else {
-                    selectElement.style.backgroundColor = 'rgba(59, 130, 246, 0.1)';
-                    selectElement.style.color = '#3b82f6';
-                }
-            } else {
+    const exportRecapBaseUrl = "{{ route('admin.classrooms.attendances.export') }}";
+
+    function openExportAttendanceModal(format) {
+        const safeFormat = format === 'csv' ? 'csv' : 'xlsx';
+        const isExcel = safeFormat === 'xlsx';
+
+        document.getElementById('exportFormatInput').value = safeFormat;
+        document.getElementById('exportModalTitle').innerText = isExcel
+            ? 'Export Rekap Presensi (Excel)'
+            : 'Export Rekap Presensi (CSV)';
+
+        const legendEl = document.getElementById('exportColorLegend');
+        if (legendEl) {
+            legendEl.style.display = isExcel ? 'block' : 'none';
+        }
+
+        const confirmBtn = document.getElementById('confirmExportBtn');
+        if (confirmBtn) {
+            confirmBtn.style.background = isExcel ? '#059669' : '#0f766e';
+            confirmBtn.innerHTML = isExcel
+                ? '<i class="fas fa-file-excel"></i> Download Excel'
+                : '<i class="fas fa-file-csv"></i> Download CSV';
+        }
+
+        document.getElementById('exportAttendanceModal').classList.add('active');
+    }
+
+    function closeExportAttendanceModal() {
+        document.getElementById('exportAttendanceModal').classList.remove('active');
+    }
+
+    function submitExportAttendance(event) {
+        event.preventDefault();
+
+        const format = document.getElementById('exportFormatInput').value || 'xlsx';
+        const startDate = document.getElementById('exportStartDate').value;
+        const endDate = document.getElementById('exportEndDate').value;
+
+        if (!startDate || !endDate) {
+            showToast('Tanggal mulai dan tanggal akhir wajib diisi.', 'error');
+            return;
+        }
+
+        if (endDate < startDate) {
+            showToast('Tanggal akhir harus sama atau setelah tanggal mulai.', 'error');
+            return;
+        }
+
+        const startMs = new Date(`${startDate}T00:00:00`).getTime();
+        const endMs = new Date(`${endDate}T00:00:00`).getTime();
+        const diffDays = Math.round((endMs - startMs) / (1000 * 60 * 60 * 24));
+        if (diffDays > 366) {
+            showToast('Rentang tanggal export maksimal 366 hari.', 'error');
+            return;
+        }
+
+        const params = new URLSearchParams({
+            format: format,
+            start_date: startDate,
+            end_date: endDate
+        });
+
+        closeExportAttendanceModal();
+        window.location.href = `${exportRecapBaseUrl}?${params.toString()}`;
+    }
+
+    // Tutup modal jika klik area overlay di luar kotak modal
+    document.getElementById('exportAttendanceModal').addEventListener('click', function(e) {
+        if (e.target === this) {
+            closeExportAttendanceModal();
+        }
+    });
 ```
 
 **Ubah Menjadi:**
 ```javascript
-            if (data.status === 'success') {
-                showToast(data.message);
+    const exportRecapBaseUrl = "{{ route('admin.classrooms.attendances.export') }}";
+    const exportPreviewBaseUrl = "{{ route('admin.classrooms.attendances.preview') }}";
 
-                // Sinkronkan state allParticipants agar modal bulk & pagination selalu akurat
-                const participantItem = allParticipants.find(p => Number(p.id) === Number(participantId));
-                if (participantItem) {
-                    participantItem.privilege = privilege;
-                }
+    let exportPreviewAbortController = null;
+    let lastLoadedPreviewKey = null;
 
-                // Update select color
-                const selectElement = document.querySelector(`select[onchange="updateParticipantPrivilege(${participantId}, this.value)"]`);
-                if (selectElement) {
-                    if (privilege === 'premium') {
-                        selectElement.style.backgroundColor = 'rgba(234, 179, 8, 0.1)';
-                        selectElement.style.color = '#eab308';
-                    } else {
-                        selectElement.style.backgroundColor = 'rgba(59, 130, 246, 0.1)';
-                        selectElement.style.color = '#3b82f6';
-                    }
-                }
+    function escapeExportHtml(value) {
+        return String(value ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+    function validateExportDateRange() {
+        const format = document.getElementById('exportFormatInput').value === 'csv' ? 'csv' : 'xlsx';
+        const startDate = document.getElementById('exportStartDate').value;
+        const endDate = document.getElementById('exportEndDate').value;
+
+        if (!startDate || !endDate) {
+            showToast('Tanggal mulai dan tanggal akhir wajib diisi.', 'error');
+            return null;
+        }
+
+        if (endDate < startDate) {
+            showToast('Tanggal akhir harus sama atau setelah tanggal mulai.', 'error');
+            return null;
+        }
+
+        const startMs = new Date(`${startDate}T00:00:00`).getTime();
+        const endMs = new Date(`${endDate}T00:00:00`).getTime();
+        const diffDays = Math.round((endMs - startMs) / (1000 * 60 * 60 * 24));
+        if (diffDays > 366) {
+            showToast('Rentang tanggal export maksimal 366 hari.', 'error');
+            return null;
+        }
+
+        return { format, startDate, endDate };
+    }
+
+    function resetExportPreview() {
+        if (exportPreviewAbortController) {
+            exportPreviewAbortController.abort();
+            exportPreviewAbortController = null;
+        }
+
+        lastLoadedPreviewKey = null;
+
+        const modalContent = document.getElementById('exportAttendanceModalContent');
+        if (modalContent) modalContent.classList.remove('is-expanded');
+
+        const section = document.getElementById('exportPreviewSection');
+        if (section) section.style.display = 'none';
+
+        const loadingEl = document.getElementById('exportPreviewLoading');
+        if (loadingEl) loadingEl.style.display = 'none';
+
+        const errorEl = document.getElementById('exportPreviewError');
+        if (errorEl) {
+            errorEl.style.display = 'none';
+            errorEl.innerText = '';
+        }
+
+        const staleEl = document.getElementById('exportPreviewStaleNotice');
+        if (staleEl) staleEl.style.display = 'none';
+
+        const tableWrapper = document.getElementById('exportPreviewTableWrapper');
+        if (tableWrapper) tableWrapper.style.display = 'none';
+
+        const tableEl = document.getElementById('exportPreviewTable');
+        if (tableEl) tableEl.innerHTML = '';
+
+        const summaryEl = document.getElementById('exportPreviewSummary');
+        if (summaryEl) summaryEl.innerHTML = '';
+
+        const previewBtn = document.getElementById('previewExportBtn');
+        if (previewBtn) {
+            previewBtn.disabled = false;
+            previewBtn.innerHTML = '<i class="fas fa-eye"></i> Preview';
+        }
+    }
+
+    function checkExportPreviewStale() {
+        const staleEl = document.getElementById('exportPreviewStaleNotice');
+        if (!staleEl || !lastLoadedPreviewKey) return;
+
+        const format = document.getElementById('exportFormatInput').value === 'csv' ? 'csv' : 'xlsx';
+        const startDate = document.getElementById('exportStartDate').value;
+        const endDate = document.getElementById('exportEndDate').value;
+        const currentKey = `${format}|${startDate}|${endDate}`;
+
+        staleEl.style.display = currentKey !== lastLoadedPreviewKey ? 'flex' : 'none';
+    }
+
+    function openExportAttendanceModal(format) {
+        const safeFormat = format === 'csv' ? 'csv' : 'xlsx';
+        const isExcel = safeFormat === 'xlsx';
+
+        resetExportPreview();
+
+        document.getElementById('exportFormatInput').value = safeFormat;
+        document.getElementById('exportModalTitle').innerText = isExcel
+            ? 'Export Rekap Presensi (Excel)'
+            : 'Export Rekap Presensi (CSV)';
+
+        const legendEl = document.getElementById('exportColorLegend');
+        if (legendEl) {
+            legendEl.style.display = isExcel ? 'block' : 'none';
+        }
+
+        const confirmBtn = document.getElementById('confirmExportBtn');
+        if (confirmBtn) {
+            confirmBtn.style.background = isExcel ? '#059669' : '#0f766e';
+            confirmBtn.innerHTML = isExcel
+                ? '<i class="fas fa-file-excel"></i> Download Excel'
+                : '<i class="fas fa-file-csv"></i> Download CSV';
+        }
+
+        document.getElementById('exportAttendanceModal').classList.add('active');
+    }
+
+    function closeExportAttendanceModal() {
+        resetExportPreview();
+        document.getElementById('exportAttendanceModal').classList.remove('active');
+    }
+
+    function renderExportPreview(data) {
+        const isCsv = data.format === 'csv';
+        const mentors = Array.isArray(data.mentors) ? data.mentors : [];
+        const rows = Array.isArray(data.rows) ? data.rows : [];
+        const summary = data.summary || {};
+
+        const modeBadge = document.getElementById('exportPreviewModeBadge');
+        if (modeBadge) {
+            if (isCsv) {
+                modeBadge.style.background = 'rgba(15, 118, 110, 0.12)';
+                modeBadge.style.color = '#0f766e';
+                modeBadge.innerText = 'Preview CSV (.csv — Teks Polos)';
             } else {
-```
-
-#### Sub-Edit 3.5: Tambahkan Script JS untuk Modal Bulk Privilege
-- **Lokasi:** Di bagian akhir blok `<script>` di `resources/views/admin/sessions/show.blade.php`, tepat **setelah** fungsi `submitBulkDeleteParticipants(e)` dan **sebelum** tag penutup `</script>` (sekitar baris 1340).
-- **Catatan:** Fungsi `escapeHtmlSafe` sudah ada di bagian Bulk Delete di atasnya, jadi langsung dipanggil tanpa dideklarasikan ulang.
-
-**Tambahkan Kode JavaScript Berikut Tepat Sebelum `</script>`:**
-```javascript
-    // ======================== BULK UPDATE PRIVILEGE MODAL ========================
-    const bulkPrivilegeModal = document.getElementById('bulkPrivilegeModal');
-    const bulkPrivilegeSearchInput = document.getElementById('bulkPrivilegeSearchInput');
-    const bulkPrivilegeFilter = document.getElementById('bulkPrivilegeFilter');
-    const bulkPrivilegeTarget = document.getElementById('bulkPrivilegeTarget');
-    const selectedBulkPrivilegeIds = new Set();
-
-    function getSelectedBulkPrivilegeTarget() {
-        return bulkPrivilegeTarget?.value === 'general' ? 'general' : 'premium';
-    }
-
-    function getFilteredBulkPrivilegeParticipants() {
-        const term = (bulkPrivilegeSearchInput?.value || '').trim().toLowerCase();
-        const privFilter = bulkPrivilegeFilter?.value || 'all';
-
-        return allParticipants.filter(p => {
-            const currentPrivilege = (p.privilege || 'general').toLowerCase();
-            if (privFilter !== 'all' && currentPrivilege !== privFilter) {
-                return false;
+                modeBadge.style.background = 'rgba(5, 150, 105, 0.12)';
+                modeBadge.style.color = '#047857';
+                modeBadge.innerText = 'Preview Excel (.xlsx)';
             }
+        }
 
-            if (!term) return true;
-
-            const haystack = [
-                p.name || '',
-                p.access_code || '',
-                p.whatsapp || '',
-                p.user?.email || ''
-            ].join(' ').toLowerCase();
-
-            return haystack.includes(term);
-        });
-    }
-
-    function renderBulkPrivilegeList() {
-        const tbody = document.getElementById('bulkPrivilegeListBody');
-        const selectAllCheckbox = document.getElementById('selectAllBulkPrivilege');
-        if (!tbody) return;
-
-        const visibleItems = getFilteredBulkPrivilegeParticipants();
-
-        if (!visibleItems.length) {
-            tbody.innerHTML = `
-                <tr>
-                    <td colspan="5" style="text-align: center; padding: 36px; color: var(--text-secondary);">
-                        ${allParticipants.length === 0 ? 'Belum ada peserta terdaftar pada sesi ini.' : 'Tidak ada peserta yang cocok dengan pencarian/filter.'}
-                    </td>
-                </tr>
+        const summaryEl = document.getElementById('exportPreviewSummary');
+        if (summaryEl) {
+            summaryEl.innerHTML = `
+                <span class="export-preview-pill">${escapeExportHtml(data.start_date)} s/d ${escapeExportHtml(data.end_date)}</span>
+                <span class="export-preview-pill">${Number(summary.total_days || rows.length)} Hari</span>
+                <span class="export-preview-pill">${Number(summary.total_mentors || mentors.length)} Mentor</span>
+                <span class="export-preview-pill">Total Presensi: ${Number(summary.total_submitted_meetings || 0)}</span>
             `;
-            if (selectAllCheckbox) selectAllCheckbox.checked = false;
-            updateBulkPrivilegeSelectedCount();
+        }
+
+        const tableEl = document.getElementById('exportPreviewTable');
+        if (!tableEl) return;
+
+        tableEl.className = `export-preview-table ${isCsv ? 'mode-csv' : 'mode-xlsx'}`;
+
+        if (mentors.length === 0) {
+            tableEl.innerHTML = `
+                <thead>
+                    <tr>
+                        <th class="col-day sticky-col-day">Hari</th>
+                        <th class="col-date sticky-col-date">Tanggal</th>
+                        <th>Informasi</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td colspan="3" style="text-align: center; padding: 28px; color: var(--text-secondary);">
+                            Belum ada mentor (Admin Sesi) yang terdaftar.
+                        </td>
+                    </tr>
+                </tbody>
+            `;
             return;
         }
 
-        tbody.innerHTML = visibleItems.map(p => {
-            const id = Number(p.id);
-            const checked = selectedBulkPrivilegeIds.has(id);
-            const roleName = p.user?.role || 'basic';
-            const privilege = (p.privilege || 'general');
-            const privBg = privilege === 'premium' ? 'rgba(234, 179, 8, 0.12)' : 'rgba(59, 130, 246, 0.1)';
-            const privColor = privilege === 'premium' ? '#ca8a04' : '#2563eb';
-            const emailHtml = p.user?.email
-                ? `<div style="font-size: 0.74rem; color: var(--text-secondary);">${escapeHtmlSafe(p.user.email)}</div>`
-                : '';
+        // Bangun thead sesuai format (Excel = 2 baris dengan merge Nama Mentor; CSV = 1 baris datar)
+        let theadHtml = '';
+        if (isCsv) {
+            theadHtml = `
+                <thead>
+                    <tr>
+                        <th class="col-day sticky-col-day">Hari</th>
+                        <th class="col-date sticky-col-date">Tanggal</th>
+                        ${mentors.map(m => `<th class="col-mentor">${escapeExportHtml(m.name)}</th>`).join('')}
+                    </tr>
+                </thead>
+            `;
+        } else {
+            theadHtml = `
+                <thead>
+                    <tr>
+                        <th rowspan="2" class="col-day sticky-col-day">Hari</th>
+                        <th rowspan="2" class="col-date sticky-col-date">Tanggal</th>
+                        <th colspan="${mentors.length}">Nama Mentor</th>
+                    </tr>
+                    <tr>
+                        ${mentors.map(m => `<th class="col-mentor">${escapeExportHtml(m.name)}</th>`).join('')}
+                    </tr>
+                </thead>
+            `;
+        }
+
+        // Bangun tbody (baris tanggal x kolom mentor)
+        const tbodyRowsHtml = rows.map(row => {
+            const cells = Array.isArray(row.cells) ? row.cells : [];
+            const mentorCellsHtml = cells.map(cell => {
+                const statusClass = cell.status === 'submitted'
+                    ? 'cell-submitted'
+                    : (cell.status === 'pending' ? 'cell-pending' : 'cell-empty');
+                return `<td class="col-mentor cell-mentor ${statusClass}">${escapeExportHtml(cell.text)}</td>`;
+            }).join('');
 
             return `
-                <tr style="background: ${checked ? 'rgba(234, 179, 8, 0.08)' : '#ffffff'}; cursor: pointer;" onclick="if (event.target.type !== 'checkbox') toggleBulkPrivilegeParticipant(${id}, !selectedBulkPrivilegeIds.has(${id}))">
-                    <td style="text-align: center;">
-                        <input type="checkbox"
-                               value="${id}"
-                               ${checked ? 'checked' : ''}
-                               onchange="toggleBulkPrivilegeParticipant(${id}, this.checked)"
-                               style="width: 16px; height: 16px; cursor: pointer;">
-                    </td>
-                    <td>
-                        <code style="background: rgba(16, 185, 129, 0.1); color: #10b981; padding: 3px 7px; border-radius: 4px; font-weight: 700; font-size: 0.8rem;">
-                            ${escapeHtmlSafe(p.access_code)}
-                        </code>
-                    </td>
-                    <td>
-                        <div style="font-weight: 600; color: var(--text-primary);">${escapeHtmlSafe(p.name)}</div>
-                        ${emailHtml}
-                        <span class="badge" style="font-size: 0.65rem; background: #f1f5f9; color: #475569; margin-top: 3px;">
-                            ${escapeHtmlSafe(roleName.charAt(0).toUpperCase() + roleName.slice(1).replace('_', ' '))}
-                        </span>
-                    </td>
-                    <td style="font-size: 0.84rem;">${escapeHtmlSafe(p.whatsapp || '-')}</td>
-                    <td>
-                        <span class="badge" style="font-size: 0.72rem; background: ${privBg}; color: ${privColor}; font-weight: 600;">
-                            ${escapeHtmlSafe(privilege.charAt(0).toUpperCase() + privilege.slice(1))}
-                        </span>
-                    </td>
+                <tr>
+                    <td class="col-day sticky-col-day">${escapeExportHtml(row.day_name)}</td>
+                    <td class="col-date sticky-col-date">${escapeExportHtml(row.date)}</td>
+                    ${mentorCellsHtml}
                 </tr>
             `;
         }).join('');
 
-        if (selectAllCheckbox) {
-            selectAllCheckbox.checked = visibleItems.length > 0 && visibleItems.every(p => selectedBulkPrivilegeIds.has(Number(p.id)));
-        }
+        // Bangun tfoot (TOTAL PERTEMUAN) sesuai format
+        const totalMentorCellsHtml = mentors
+            .map(m => `<td class="col-mentor">${Number(m.total_meetings || 0)}</td>`)
+            .join('');
 
-        updateBulkPrivilegeSelectedCount();
+        const tfootHtml = isCsv
+            ? `
+                <tfoot>
+                    <tr>
+                        <td class="col-day sticky-col-day">TOTAL PERTEMUAN</td>
+                        <td class="col-date sticky-col-date"></td>
+                        ${totalMentorCellsHtml}
+                    </tr>
+                </tfoot>
+            `
+            : `
+                <tfoot>
+                    <tr>
+                        <td colspan="2" class="sticky-col-day">TOTAL PERTEMUAN</td>
+                        ${totalMentorCellsHtml}
+                    </tr>
+                </tfoot>
+            `;
+
+        tableEl.innerHTML = `${theadHtml}<tbody>${tbodyRowsHtml}</tbody>${tfootHtml}`;
     }
 
-    function toggleBulkPrivilegeParticipant(id, isChecked) {
-        const numId = Number(id);
-        if (isChecked) {
-            selectedBulkPrivilegeIds.add(numId);
-        } else {
-            selectedBulkPrivilegeIds.delete(numId);
-        }
-        renderBulkPrivilegeList();
-    }
+    async function loadExportAttendancePreview() {
+        const range = validateExportDateRange();
+        if (!range) return;
 
-    function toggleSelectAllBulkPrivilege(masterCheckbox) {
-        const visibleItems = getFilteredBulkPrivilegeParticipants();
-        visibleItems.forEach(p => {
-            const id = Number(p.id);
-            if (masterCheckbox.checked) {
-                selectedBulkPrivilegeIds.add(id);
-            } else {
-                selectedBulkPrivilegeIds.delete(id);
-            }
+        if (exportPreviewAbortController) {
+            exportPreviewAbortController.abort();
+        }
+        const controller = new AbortController();
+        exportPreviewAbortController = controller;
+
+        const modalContent = document.getElementById('exportAttendanceModalContent');
+        const section = document.getElementById('exportPreviewSection');
+        const loadingEl = document.getElementById('exportPreviewLoading');
+        const errorEl = document.getElementById('exportPreviewError');
+        const staleEl = document.getElementById('exportPreviewStaleNotice');
+        const tableWrapper = document.getElementById('exportPreviewTableWrapper');
+        const previewBtn = document.getElementById('previewExportBtn');
+
+        if (modalContent) modalContent.classList.add('is-expanded');
+        if (section) section.style.display = 'block';
+        if (loadingEl) loadingEl.style.display = 'flex';
+        if (errorEl) {
+            errorEl.style.display = 'none';
+            errorEl.innerText = '';
+        }
+        if (staleEl) staleEl.style.display = 'none';
+        if (tableWrapper) tableWrapper.style.display = 'none';
+
+        if (previewBtn) {
+            previewBtn.disabled = true;
+            previewBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Memuat...';
+        }
+
+        const params = new URLSearchParams({
+            format: range.format,
+            start_date: range.startDate,
+            end_date: range.endDate
         });
-        renderBulkPrivilegeList();
-    }
 
-    function clearBulkPrivilegeSelection() {
-        selectedBulkPrivilegeIds.clear();
-        renderBulkPrivilegeList();
-    }
-
-    function updateBulkPrivilegeSelectedCount() {
-        const count = selectedBulkPrivilegeIds.size;
-        const target = getSelectedBulkPrivilegeTarget();
-        const targetLabel = target === 'premium' ? 'Premium' : 'General';
-        const btnColor = target === 'premium' ? '#d97706' : '#2563eb';
-        const btnIcon = target === 'premium' ? 'fa-crown' : 'fa-user';
-
-        const countEl = document.getElementById('bulkPrivilegeSelectedCount');
-        const submitBtn = document.getElementById('submitBulkPrivilegeBtn');
-
-        if (countEl) {
-            countEl.innerText = `${count} peserta dipilih`;
-            countEl.style.color = target === 'premium' ? '#b45309' : '#2563eb';
-        }
-        if (submitBtn) {
-            submitBtn.disabled = count === 0;
-            submitBtn.style.background = btnColor;
-            submitBtn.innerHTML = count > 0
-                ? `<i class="fas ${btnIcon}"></i> Ubah ke ${targetLabel} (${count})`
-                : `<i class="fas ${btnIcon}"></i> Ubah ke ${targetLabel}`;
-        }
-    }
-
-    function openBulkPrivilegeModal() {
-        if (!bulkPrivilegeModal) return;
-        selectedBulkPrivilegeIds.clear();
-        if (bulkPrivilegeSearchInput) bulkPrivilegeSearchInput.value = '';
-        if (bulkPrivilegeFilter) bulkPrivilegeFilter.value = 'all';
-        if (bulkPrivilegeTarget) bulkPrivilegeTarget.value = 'premium';
-        renderBulkPrivilegeList();
-        bulkPrivilegeModal.classList.add('active');
-    }
-
-    function closeBulkPrivilegeModal() {
-        if (!bulkPrivilegeModal) return;
-        bulkPrivilegeModal.classList.remove('active');
-    }
-
-    if (bulkPrivilegeSearchInput) {
-        bulkPrivilegeSearchInput.addEventListener('input', renderBulkPrivilegeList);
-    }
-
-    if (bulkPrivilegeFilter) {
-        bulkPrivilegeFilter.addEventListener('change', renderBulkPrivilegeList);
-    }
-
-    if (bulkPrivilegeModal) {
-        bulkPrivilegeModal.addEventListener('click', function(e) {
-            if (e.target === this) {
-                closeBulkPrivilegeModal();
-            }
-        });
-    }
-
-    function submitBulkPrivilegeParticipants(e) {
-        e.preventDefault();
-        const ids = Array.from(selectedBulkPrivilegeIds);
-        if (ids.length === 0) {
-            showToast('Pilih minimal 1 peserta untuk diubah privilege-nya.', 'error');
-            return;
-        }
-
-        const targetPrivilege = getSelectedBulkPrivilegeTarget();
-        const targetLabel = targetPrivilege === 'premium' ? 'Premium' : 'General';
-        const confirmBtnText = `Ya, Ubah ke ${targetLabel}`;
-        const confirmBtnColor = targetPrivilege === 'premium' ? '#d97706' : '#2563eb';
-        const confirmMsg = `Yakin ingin mengubah privilege ${ids.length} peserta terpilih menjadi ${targetLabel} pada sesi ujian ini?`;
-
-        customConfirm(confirmMsg, function() {
-            const btn = document.getElementById('submitBulkPrivilegeBtn');
-            if (btn) {
-                btn.disabled = true;
-                btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Menyimpan...';
-            }
-
-            fetch("{{ route('admin.session-participants.bulk-privilege') }}", {
-                method: 'POST',
+        try {
+            const response = await fetch(`${exportPreviewBaseUrl}?${params.toString()}`, {
+                method: 'GET',
                 headers: {
-                    'Content-Type': 'application/json',
-                    'X-CSRF-TOKEN': '{{ csrf_token() }}',
-                    'Accept': 'application/json'
+                    'Accept': 'application/json',
+                    'X-Requested-With': 'XMLHttpRequest'
                 },
-                body: JSON.stringify({
-                    exam_session_id: {{ (int) $session->id }},
-                    privilege: targetPrivilege,
-                    participant_ids: ids
-                })
-            })
-            .then(response => response.json())
-            .then(data => {
-                if (data.status === 'success') {
-                    const updatedIdSet = new Set(ids.map(Number));
-                    allParticipants.forEach(p => {
-                        if (updatedIdSet.has(Number(p.id))) {
-                            p.privilege = targetPrivilege;
-                        }
-                    });
-                    renderParticipants();
-                    closeBulkPrivilegeModal();
-                    showToast(data.message || `Privilege ${ids.length} peserta berhasil diubah menjadi ${targetLabel}`);
-                } else {
-                    updateBulkPrivilegeSelectedCount();
-                    showToast(data.message || 'Gagal mengubah privilege peserta terpilih', 'error');
-                }
-            })
-            .catch(err => {
-                console.error(err);
-                updateBulkPrivilegeSelectedCount();
-                showToast('Terjadi kesalahan sistem saat mengubah privilege peserta', 'error');
+                credentials: 'same-origin',
+                signal: controller.signal
             });
-        }, confirmBtnText, confirmBtnColor);
+
+            const contentType = response.headers.get('content-type') || '';
+            if (response.redirected || !contentType.includes('application/json')) {
+                throw new Error('Sesi Anda telah berakhir. Silakan muat ulang halaman dan login kembali.');
+            }
+
+            const payload = await response.json();
+
+            if (!response.ok || payload.status !== 'success' || !payload.data) {
+                let errorMessage = payload.message || 'Gagal memuat preview rekap presensi.';
+                if (payload.data && typeof payload.data === 'object') {
+                    const firstErrors = Object.values(payload.data).flat();
+                    if (firstErrors.length > 0 && typeof firstErrors[0] === 'string') {
+                        errorMessage = firstErrors[0];
+                    }
+                }
+                throw new Error(errorMessage);
+            }
+
+            renderExportPreview(payload.data);
+            lastLoadedPreviewKey = `${range.format}|${range.startDate}|${range.endDate}`;
+
+            if (loadingEl) loadingEl.style.display = 'none';
+            if (tableWrapper) tableWrapper.style.display = 'block';
+        } catch (err) {
+            if (err && err.name === 'AbortError') {
+                return;
+            }
+            const message = err?.message || 'Terjadi kesalahan saat memuat preview rekap presensi.';
+            if (loadingEl) loadingEl.style.display = 'none';
+            if (errorEl) {
+                errorEl.innerText = message;
+                errorEl.style.display = 'flex';
+            }
+            showToast(message, 'error');
+        } finally {
+            if (exportPreviewAbortController === controller) {
+                exportPreviewAbortController = null;
+                if (previewBtn) {
+                    previewBtn.disabled = false;
+                    previewBtn.innerHTML = '<i class="fas fa-eye"></i> Preview';
+                }
+            }
+        }
     }
+
+    function submitExportAttendance(event) {
+        event.preventDefault();
+
+        const range = validateExportDateRange();
+        if (!range) return;
+
+        const params = new URLSearchParams({
+            format: range.format,
+            start_date: range.startDate,
+            end_date: range.endDate
+        });
+
+        closeExportAttendanceModal();
+        window.location.href = `${exportRecapBaseUrl}?${params.toString()}`;
+    }
+
+    // Pantau perubahan tanggal untuk menampilkan peringatan stale jika preview sedang terbuka
+    document.getElementById('exportStartDate').addEventListener('change', checkExportPreviewStale);
+    document.getElementById('exportEndDate').addEventListener('change', checkExportPreviewStale);
+
+    // Tutup modal jika klik area overlay di luar kotak modal
+    document.getElementById('exportAttendanceModal').addEventListener('click', function(e) {
+        if (e.target === this) {
+            closeExportAttendanceModal();
+        }
+    });
 ```
 
-#### Checkpoint 2 (Verifikasi View & Tidak Ada Error Compile Blade)
-Jalankan perintah berikut:
+**Acceptance Criteria Task 4:**
+- [ ] Modal `#exportAttendanceModal` menampilkan tombol **Preview** (`#previewExportBtn`) berdampingan dengan **Batal** dan **Download Excel / Download CSV**.
+- [ ] Mengklik **Preview** melebarkan modal, memuat data dari `admin.classrooms.attendances.preview`, dan merender matriks sesuai format (`xlsx` berwarna hijau/kuning + header 2 baris; `csv` teks polos + header 1 baris).
+- [ ] Mengubah tanggal saat preview terbuka memunculkan peringatan `#exportPreviewStaleNotice`.
+- [ ] Menutup modal atau membuka ulang modal mereset preview dan membatalkan request yang belum selesai.
+- [ ] Semua teks dinamis di-escape dengan `escapeExportHtml()`.
+
+#### Checkpoint 2 (Verifikasi Compile Blade)
+Jalankan perintah berikut di terminal:
 ```bash
-php artisan view:clear && php artisan view:cache && php artisan view:clear
+php artisan view:clear
+php artisan view:cache
+php artisan view:clear
 ```
 **Kriteria Lulus:**
-- Tidak ada Blade compile error.
+- Tidak ada Blade syntax / compile error.
 
 ---
 
-### Task 4: Buat Automated Feature Test
-- **File Baru:** `tests/Feature/ExamSessionParticipantBulkPrivilegeTest.php`
+### Task 5: Buat Automated Feature Test untuk Preview Rekap Presensi
+- **File Baru:** `tests/Feature/AdminClassroomRecapPreviewTest.php`
 - Buat file baru dengan isi lengkap di bawah ini:
 
 ```php
@@ -794,349 +1339,327 @@ php artisan view:clear && php artisan view:cache && php artisan view:clear
 
 namespace Tests\Feature;
 
-use App\Models\ExamSession;
-use App\Models\ExamSessionParticipant;
+use App\Models\Classroom;
+use App\Models\ClassroomAttendance;
+use App\Models\ClassroomSchedule;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Facades\Cache;
 use Tests\TestCase;
 
-class ExamSessionParticipantBulkPrivilegeTest extends TestCase
+class AdminClassroomRecapPreviewTest extends TestCase
 {
     use RefreshDatabase;
 
     protected User $superAdmin;
-    protected User $adminSesi;
-    protected User $readOnlyAdmin;
-    protected User $student1;
-    protected User $student2;
-    protected User $student3;
-    protected ExamSession $sessionA;
-    protected ExamSession $sessionB;
+    protected User $mentorAndi;
+    protected User $mentorBudi;
+    protected User $regularAdmin;
+    protected User $student;
 
     protected function setUp(): void
     {
         parent::setUp();
 
         $this->superAdmin = User::factory()->create(['role' => 'superadmin', 'name' => 'Super Admin']);
-        $this->adminSesi = User::factory()->create(['role' => 'admin_sesi', 'name' => 'Admin Sesi']);
-        $this->readOnlyAdmin = User::factory()->create(['role' => 'admin', 'name' => 'Admin Read Only']);
-        $this->student1 = User::factory()->create(['role' => 'basic', 'name' => 'Siswa Satu']);
-        $this->student2 = User::factory()->create(['role' => 'basic', 'name' => 'Siswa Dua']);
-        $this->student3 = User::factory()->create(['role' => 'basic', 'name' => 'Siswa Tiga']);
-
-        $this->sessionA = ExamSession::create([
-            'name' => 'Sesi Tryout A',
-            'code' => 'SESIA001',
-            'start_date' => now()->toDateString(),
-            'end_date' => now()->addDay()->toDateString(),
-            'start_time' => '08:00:00',
-            'end_time' => '17:00:00',
-            'is_active' => true,
-        ]);
-
-        $this->sessionB = ExamSession::create([
-            'name' => 'Sesi Tryout B',
-            'code' => 'SESIB001',
-            'start_date' => now()->toDateString(),
-            'end_date' => now()->addDay()->toDateString(),
-            'start_time' => '08:00:00',
-            'end_time' => '17:00:00',
-            'is_active' => true,
-        ]);
+        $this->mentorAndi = User::factory()->create(['role' => 'admin_sesi', 'name' => 'Andi Mentor']);
+        $this->mentorBudi = User::factory()->create(['role' => 'admin_sesi', 'name' => 'Budi Mentor']);
+        $this->regularAdmin = User::factory()->create(['role' => 'admin', 'name' => 'Admin Biasa']);
+        $this->student = User::factory()->create(['role' => 'basic', 'name' => 'Siswa Satu']);
     }
 
-    public function test_session_detail_page_shows_bulk_privilege_button_and_modal_only_for_writable_roles(): void
+    public function test_classrooms_index_displays_preview_button_container_and_endpoint_in_export_modal(): void
     {
-        // Superadmin melihat tombol Ubah Privilege Massal & modal
         $this->actingAs($this->superAdmin)
-            ->get(route('admin.sessions.show', $this->sessionA->id))
+            ->get(route('admin.classrooms.index'))
             ->assertOk()
-            ->assertSee('Ubah Privilege Massal')
-            ->assertSee('id="bulkPrivilegeModal"', false)
-            ->assertSee(route('admin.session-participants.bulk-privilege'), false);
-
-        // Admin Sesi juga melihat tombol Ubah Privilege Massal & modal
-        $this->actingAs($this->adminSesi)
-            ->get(route('admin.sessions.show', $this->sessionA->id))
-            ->assertOk()
-            ->assertSee('Ubah Privilege Massal')
-            ->assertSee('id="bulkPrivilegeModal"', false);
-
-        // Role admin (read-only) TIDAK melihat tombol Ubah Privilege Massal & modal
-        $this->actingAs($this->readOnlyAdmin)
-            ->get(route('admin.sessions.show', $this->sessionA->id))
-            ->assertOk()
-            ->assertDontSee('onclick="openBulkPrivilegeModal()"', false)
-            ->assertDontSee('Ubah Privilege Massal')
-            ->assertDontSee('id="bulkPrivilegeModal"', false);
+            ->assertSee('id="previewExportBtn"', false)
+            ->assertSee('id="exportPreviewSection"', false)
+            ->assertSee('id="exportPreviewTable"', false)
+            ->assertSee(route('admin.classrooms.attendances.preview'), false);
     }
 
-    public function test_superadmin_and_admin_sesi_can_bulk_update_privilege_between_general_and_premium(): void
+    public function test_only_superadmin_can_access_classroom_recap_preview(): void
     {
-        $p1 = ExamSessionParticipant::create([
-            'exam_session_id' => $this->sessionA->id,
-            'user_id' => $this->student1->id,
-            'name' => $this->student1->name,
-            'whatsapp' => '0811111111',
-            'privilege' => 'general',
-            'access_code' => 'PRIV01',
-        ]);
-        $p2 = ExamSessionParticipant::create([
-            'exam_session_id' => $this->sessionA->id,
-            'user_id' => $this->student2->id,
-            'name' => $this->student2->name,
-            'whatsapp' => '0822222222',
-            'privilege' => 'general',
-            'access_code' => 'PRIV02',
-        ]);
-        $p3 = ExamSessionParticipant::create([
-            'exam_session_id' => $this->sessionA->id,
-            'user_id' => $this->student3->id,
-            'name' => $this->student3->name,
-            'whatsapp' => '0833333333',
-            'privilege' => 'general',
-            'access_code' => 'PRIV03',
-        ]);
-
-        Cache::put("admin_session_detail_{$this->sessionA->id}", 'cached_value', 60);
-
-        // 1. Superadmin ubah p1 & p2 ke premium (uji deduplikasi juga, p3 tetap general)
-        $this->actingAs($this->superAdmin)
-            ->postJson(route('admin.session-participants.bulk-privilege'), [
-                'exam_session_id' => $this->sessionA->id,
-                'privilege' => 'premium',
-                'participant_ids' => [$p1->id, $p2->id, $p1->id],
-            ])
-            ->assertOk()
-            ->assertJsonPath('status', 'success')
-            ->assertJsonPath('data.updated_count', 2)
-            ->assertJsonPath('data.privilege', 'premium');
-
-        $this->assertEquals('premium', $p1->fresh()->privilege);
-        $this->assertEquals('premium', $p2->fresh()->privilege);
-        $this->assertEquals('general', $p3->fresh()->privilege);
-
-        // Pastikan role user di tabel users TIDAK ikut berubah
-        $this->assertEquals('basic', $this->student1->fresh()->role);
-        $this->assertEquals('basic', $this->student2->fresh()->role);
-
-        // Cache detail sesi harus sudah dibersihkan
-        $this->assertFalse(Cache::has("admin_session_detail_{$this->sessionA->id}"));
-
-        // 2. Admin Sesi ubah kembali p1 & p2 dari premium ke general
-        Cache::put("admin_session_detail_{$this->sessionA->id}", 'cached_value_2', 60);
-
-        $this->actingAs($this->adminSesi)
-            ->postJson(route('admin.session-participants.bulk-privilege'), [
-                'exam_session_id' => $this->sessionA->id,
-                'privilege' => 'general',
-                'participant_ids' => [$p1->id, $p2->id],
-            ])
-            ->assertOk()
-            ->assertJsonPath('status', 'success')
-            ->assertJsonPath('data.updated_count', 2)
-            ->assertJsonPath('data.privilege', 'general');
-
-        $this->assertEquals('general', $p1->fresh()->privilege);
-        $this->assertEquals('general', $p2->fresh()->privilege);
-        $this->assertEquals('general', $p3->fresh()->privilege);
-        $this->assertFalse(Cache::has("admin_session_detail_{$this->sessionA->id}"));
-    }
-
-    public function test_bulk_update_privilege_is_idempotent_when_some_participants_already_have_target_privilege(): void
-    {
-        $p1 = ExamSessionParticipant::create([
-            'exam_session_id' => $this->sessionA->id,
-            'user_id' => $this->student1->id,
-            'name' => $this->student1->name,
-            'whatsapp' => '0811111111',
-            'privilege' => 'premium',
-            'access_code' => 'IDEM01',
-        ]);
-        $p2 = ExamSessionParticipant::create([
-            'exam_session_id' => $this->sessionA->id,
-            'user_id' => $this->student2->id,
-            'name' => $this->student2->name,
-            'whatsapp' => '0822222222',
-            'privilege' => 'general',
-            'access_code' => 'IDEM02',
-        ]);
-
-        $this->actingAs($this->superAdmin)
-            ->postJson(route('admin.session-participants.bulk-privilege'), [
-                'exam_session_id' => $this->sessionA->id,
-                'privilege' => 'premium',
-                'participant_ids' => [$p1->id, $p2->id],
-            ])
-            ->assertOk()
-            ->assertJsonPath('status', 'success')
-            ->assertJsonPath('data.updated_count', 2)
-            ->assertJsonPath('data.privilege', 'premium');
-
-        $this->assertEquals('premium', $p1->fresh()->privilege);
-        $this->assertEquals('premium', $p2->fresh()->privilege);
-    }
-
-    public function test_authorization_blocks_guest_basic_and_read_only_admin(): void
-    {
-        $p1 = ExamSessionParticipant::create([
-            'exam_session_id' => $this->sessionA->id,
-            'user_id' => $this->student1->id,
-            'name' => $this->student1->name,
-            'whatsapp' => '0811111111',
-            'privilege' => 'general',
-            'access_code' => 'AUTH01',
-        ]);
-
-        $payload = [
-            'exam_session_id' => $this->sessionA->id,
-            'privilege' => 'premium',
-            'participant_ids' => [$p1->id],
+        $params = [
+            'format' => 'xlsx',
+            'start_date' => '2026-12-01',
+            'end_date' => '2026-12-03',
         ];
 
-        // Guest -> redirect login
-        $this->post(route('admin.session-participants.bulk-privilege'), $payload)
+        // Guest -> redirect ke halaman login
+        $this->get(route('admin.classrooms.attendances.preview', $params))
             ->assertRedirect(route('login'));
 
-        // Basic -> 403
-        $this->actingAs($this->student1)
-            ->postJson(route('admin.session-participants.bulk-privilege'), $payload)
-            ->assertForbidden();
-
-        // Read-only admin -> 403
-        $this->actingAs($this->readOnlyAdmin)
-            ->postJson(route('admin.session-participants.bulk-privilege'), $payload)
-            ->assertForbidden();
-
-        $this->assertEquals('general', $p1->fresh()->privilege);
+        // Role selain superadmin -> 403 Forbidden
+        foreach ([$this->student, $this->mentorAndi, $this->regularAdmin] as $user) {
+            $this->actingAs($user)
+                ->getJson(route('admin.classrooms.attendances.preview', $params))
+                ->assertForbidden();
+        }
     }
 
-    public function test_validation_rejects_invalid_privilege_empty_ids_and_cross_session_participants(): void
+    public function test_preview_returns_json_422_for_invalid_parameters(): void
     {
-        $pInSessionA = ExamSessionParticipant::create([
-            'exam_session_id' => $this->sessionA->id,
-            'user_id' => $this->student1->id,
-            'name' => $this->student1->name,
-            'whatsapp' => '0811111111',
-            'privilege' => 'general',
-            'access_code' => 'SECA01',
+        // Tanpa start_date & end_date
+        $this->actingAs($this->superAdmin)
+            ->getJson(route('admin.classrooms.attendances.preview', ['format' => 'xlsx']))
+            ->assertStatus(422)
+            ->assertJsonPath('status', 'error')
+            ->assertJsonStructure(['status', 'message', 'data' => ['start_date', 'end_date']]);
+
+        // end_date < start_date
+        $this->actingAs($this->superAdmin)
+            ->getJson(route('admin.classrooms.attendances.preview', [
+                'format' => 'xlsx',
+                'start_date' => '2026-12-10',
+                'end_date' => '2026-12-05',
+            ]))
+            ->assertStatus(422)
+            ->assertJsonPath('status', 'error')
+            ->assertJsonStructure(['data' => ['end_date']]);
+
+        // Format tidak valid
+        $this->actingAs($this->superAdmin)
+            ->getJson(route('admin.classrooms.attendances.preview', [
+                'format' => 'pdf',
+                'start_date' => '2026-12-01',
+                'end_date' => '2026-12-05',
+            ]))
+            ->assertStatus(422)
+            ->assertJsonPath('status', 'error')
+            ->assertJsonStructure(['data' => ['format']]);
+
+        // Rentang lebih dari 366 hari
+        $this->actingAs($this->superAdmin)
+            ->getJson(route('admin.classrooms.attendances.preview', [
+                'format' => 'csv',
+                'start_date' => '2025-01-01',
+                'end_date' => '2026-12-31',
+            ]))
+            ->assertStatus(422)
+            ->assertJsonPath('status', 'error')
+            ->assertJsonStructure(['data' => ['end_date']]);
+    }
+
+    public function test_preview_returns_accurate_matrix_payload_matching_export_logic(): void
+    {
+        $classMath = Classroom::create(['name' => 'Kelas Matematika', 'is_active' => true]);
+        $classPhysics = Classroom::create(['name' => 'Kelas Fisika', 'is_active' => true]);
+        $classChem = Classroom::create(['name' => 'Kelas Kimia', 'is_active' => true]);
+
+        $schedMath = ClassroomSchedule::create(['classroom_id' => $classMath->id, 'mentor_id' => $this->mentorAndi->id]);
+        $schedPhysics = ClassroomSchedule::create(['classroom_id' => $classPhysics->id, 'mentor_id' => $this->mentorAndi->id]);
+        $schedChem = ClassroomSchedule::create(['classroom_id' => $classChem->id, 'mentor_id' => $this->mentorBudi->id]);
+
+        // 2026-12-01 (Selasa): Andi 2 kelas submitted, Budi 1 kelas pending
+        ClassroomAttendance::create([
+            'schedule_id' => $schedMath->id,
+            'classroom_id' => $classMath->id,
+            'mentor_id' => $this->mentorAndi->id,
+            'meeting_date' => '2026-12-01',
+            'submitted_at' => '2026-12-01 19:30:00',
+        ]);
+        ClassroomAttendance::create([
+            'schedule_id' => $schedPhysics->id,
+            'classroom_id' => $classPhysics->id,
+            'mentor_id' => $this->mentorAndi->id,
+            'meeting_date' => '2026-12-01',
+            'submitted_at' => '2026-12-01 20:45:00',
+        ]);
+        ClassroomAttendance::create([
+            'schedule_id' => $schedChem->id,
+            'classroom_id' => $classChem->id,
+            'mentor_id' => $this->mentorBudi->id,
+            'meeting_date' => '2026-12-01',
+            'submitted_at' => null,
         ]);
 
-        $pInSessionB = ExamSessionParticipant::create([
-            'exam_session_id' => $this->sessionB->id,
-            'user_id' => $this->student2->id,
-            'name' => $this->student2->name,
-            'whatsapp' => '0822222222',
-            'privilege' => 'general',
-            'access_code' => 'SECB01',
+        // 2026-12-02 (Rabu): Andi campuran (1 submitted + 1 pending -> status pending, total +1), Budi kosong
+        ClassroomAttendance::create([
+            'schedule_id' => $schedMath->id,
+            'classroom_id' => $classMath->id,
+            'mentor_id' => $this->mentorAndi->id,
+            'meeting_date' => '2026-12-02',
+            'submitted_at' => '2026-12-02 19:15:00',
+        ]);
+        ClassroomAttendance::create([
+            'schedule_id' => $schedPhysics->id,
+            'classroom_id' => $classPhysics->id,
+            'mentor_id' => $this->mentorAndi->id,
+            'meeting_date' => '2026-12-02',
+            'submitted_at' => null,
         ]);
 
-        // 1. Array participant_ids kosong -> 422
-        $this->actingAs($this->superAdmin)
-            ->postJson(route('admin.session-participants.bulk-privilege'), [
-                'exam_session_id' => $this->sessionA->id,
-                'privilege' => 'premium',
-                'participant_ids' => [],
-            ])
-            ->assertStatus(422);
+        // 2026-12-03 (Kamis): Budi 1 kelas submitted
+        ClassroomAttendance::create([
+            'schedule_id' => $schedChem->id,
+            'classroom_id' => $classChem->id,
+            'mentor_id' => $this->mentorBudi->id,
+            'meeting_date' => '2026-12-03',
+            'submitted_at' => '2026-12-03 18:00:00',
+        ]);
 
-        // 2. Nilai privilege tidak valid (bukan general/premium) -> 422
-        $this->actingAs($this->superAdmin)
-            ->postJson(route('admin.session-participants.bulk-privilege'), [
-                'exam_session_id' => $this->sessionA->id,
-                'privilege' => 'vip',
-                'participant_ids' => [$pInSessionA->id],
-            ])
-            ->assertStatus(422);
+        // Data di luar rentang (2026-12-05) -> tidak boleh ikut terhitung
+        ClassroomAttendance::create([
+            'schedule_id' => $schedMath->id,
+            'classroom_id' => $classMath->id,
+            'mentor_id' => $this->mentorAndi->id,
+            'meeting_date' => '2026-12-05',
+            'submitted_at' => '2026-12-05 19:00:00',
+        ]);
 
-        // 3. Privilege tidak dikirim -> 422
-        $this->actingAs($this->superAdmin)
-            ->postJson(route('admin.session-participants.bulk-privilege'), [
-                'exam_session_id' => $this->sessionA->id,
-                'participant_ids' => [$pInSessionA->id],
-            ])
-            ->assertStatus(422);
+        // 1. Mode Excel (xlsx)
+        $response = $this->actingAs($this->superAdmin)
+            ->getJson(route('admin.classrooms.attendances.preview', [
+                'format' => 'xlsx',
+                'start_date' => '2026-12-01',
+                'end_date' => '2026-12-03',
+            ]));
 
-        // 4. ID peserta milik session B dikirim ke session A (Cross-session / IDOR) -> 422 & tidak ada yang berubah
-        $this->actingAs($this->superAdmin)
-            ->postJson(route('admin.session-participants.bulk-privilege'), [
-                'exam_session_id' => $this->sessionA->id,
-                'privilege' => 'premium',
-                'participant_ids' => [$pInSessionA->id, $pInSessionB->id],
-            ])
-            ->assertStatus(422);
+        $response->assertOk()
+            ->assertJsonPath('status', 'success')
+            ->assertJsonPath('data.format', 'xlsx')
+            ->assertJsonPath('data.start_date', '2026-12-01')
+            ->assertJsonPath('data.end_date', '2026-12-03')
+            ->assertJsonPath('data.summary.total_days', 3)
+            ->assertJsonPath('data.summary.total_mentors', 2)
+            ->assertJsonPath('data.summary.total_submitted_meetings', 4)
+            ->assertJsonPath('data.summary.total_submitted_cells', 2)
+            ->assertJsonPath('data.summary.total_pending_cells', 2)
+            ->assertJsonPath('data.mentors.0.name', 'Andi Mentor')
+            ->assertJsonPath('data.mentors.0.total_meetings', 3)
+            ->assertJsonPath('data.mentors.1.name', 'Budi Mentor')
+            ->assertJsonPath('data.mentors.1.total_meetings', 1)
+            // Baris 1: 2026-12-01 (Selasa)
+            ->assertJsonPath('data.rows.0.day_name', 'Selasa')
+            ->assertJsonPath('data.rows.0.date', '2026-12-01')
+            ->assertJsonPath('data.rows.0.cells.0.text', 'Kelas Matematika, Kelas Fisika')
+            ->assertJsonPath('data.rows.0.cells.0.status', 'submitted')
+            ->assertJsonPath('data.rows.0.cells.1.text', 'Kelas Kimia')
+            ->assertJsonPath('data.rows.0.cells.1.status', 'pending')
+            // Baris 2: 2026-12-02 (Rabu)
+            ->assertJsonPath('data.rows.1.day_name', 'Rabu')
+            ->assertJsonPath('data.rows.1.date', '2026-12-02')
+            ->assertJsonPath('data.rows.1.cells.0.text', 'Kelas Matematika, Kelas Fisika')
+            ->assertJsonPath('data.rows.1.cells.0.status', 'pending')
+            ->assertJsonPath('data.rows.1.cells.1.text', '')
+            ->assertJsonPath('data.rows.1.cells.1.status', 'empty')
+            // Baris 3: 2026-12-03 (Kamis)
+            ->assertJsonPath('data.rows.2.day_name', 'Kamis')
+            ->assertJsonPath('data.rows.2.date', '2026-12-03')
+            ->assertJsonPath('data.rows.2.cells.0.text', '')
+            ->assertJsonPath('data.rows.2.cells.0.status', 'empty')
+            ->assertJsonPath('data.rows.2.cells.1.text', 'Kelas Kimia')
+            ->assertJsonPath('data.rows.2.cells.1.status', 'submitted');
 
-        $this->assertEquals('general', $pInSessionA->fresh()->privilege);
-        $this->assertEquals('general', $pInSessionB->fresh()->privilege);
+        // 2. Mode CSV & default format (tanpa parameter format -> xlsx)
+        $this->actingAs($this->superAdmin)
+            ->getJson(route('admin.classrooms.attendances.preview', [
+                'format' => 'csv',
+                'start_date' => '2026-12-01',
+                'end_date' => '2026-12-03',
+            ]))
+            ->assertOk()
+            ->assertJsonPath('data.format', 'csv')
+            ->assertJsonPath('data.summary.total_submitted_meetings', 4);
+
+        $this->actingAs($this->superAdmin)
+            ->getJson(route('admin.classrooms.attendances.preview', [
+                'start_date' => '2026-12-01',
+                'end_date' => '2026-12-01',
+            ]))
+            ->assertOk()
+            ->assertJsonPath('data.format', 'xlsx')
+            ->assertJsonPath('data.summary.total_days', 1);
+    }
+
+    public function test_preview_handles_zero_mentors_gracefully(): void
+    {
+        User::where('role', 'admin_sesi')->delete();
+
+        $this->actingAs($this->superAdmin)
+            ->getJson(route('admin.classrooms.attendances.preview', [
+                'format' => 'xlsx',
+                'start_date' => '2026-12-01',
+                'end_date' => '2026-12-02',
+            ]))
+            ->assertOk()
+            ->assertJsonPath('status', 'success')
+            ->assertJsonPath('data.summary.total_days', 2)
+            ->assertJsonPath('data.summary.total_mentors', 0)
+            ->assertJsonPath('data.summary.total_submitted_meetings', 0)
+            ->assertJsonCount(0, 'data.mentors')
+            ->assertJsonCount(2, 'data.rows')
+            ->assertJsonCount(0, 'data.rows.0.cells');
     }
 }
 ```
+
+**Acceptance Criteria Task 5:**
+- [ ] Seluruh 5 skenario test pada `AdminClassroomRecapPreviewTest` berjalan dan lulus tanpa error.
 
 ---
 
 ## 5. Checkpoint Final & Verifikasi Manual (QA Acceptance Criteria)
 
 ### 5.1. Automated Verification
-Jalankan feature test baru bersama test terkait lainnya:
+Jalankan test baru bersama seluruh test classroom eksisting:
 
 ```bash
-php artisan test \
-  tests/Feature/ExamSessionParticipantBulkPrivilegeTest.php \
-  tests/Feature/ExamSessionParticipantBulkDeleteTest.php \
-  tests/Feature/AdminRolePermissionTest.php \
-  tests/Feature/ParticipantScoreVisibilityTest.php
+php artisan test tests/Feature/AdminClassroomRecapPreviewTest.php tests/Feature/AdminClassroomRecapExportTest.php tests/Feature/ClassroomModuleTest.php tests/Feature/ClassroomScheduleAttendanceTest.php
 ```
 
 Target: **0 failed, 0 errors**.
 
 ### 5.2. Verifikasi Manual di Browser
-Jalankan server lokal (`php artisan serve`), login sebagai **Superadmin**, lalu uji checklist berikut:
+Jalankan server lokal (`php artisan serve`), login sebagai **Superadmin**, lalu uji checklist berikut di `http://localhost:8000/admin/classrooms`:
 
-- [ ] **Tombol & Modal Ubah Privilege Massal:**
-  1. Buka `http://localhost:8000/admin/sessions/1`.
-  2. Pada header section **Daftar Peserta**, pastikan tombol amber **Ubah Privilege Massal** tampil di samping **Hapus Massal**, **Buat Peserta Baru**, dan **Tambah Peserta** tanpa memecah layout.
-  3. Klik **Ubah Privilege Massal** $\rightarrow$ modal `#bulkPrivilegeModal` terbuka menampilkan seluruh peserta sesi tersebut beserta badge privilege saat ini (`General` / `Premium`), dan tombol submit awalnya `disabled`.
-- [ ] **Target Privilege, Filter & Pencarian Persisten:**
-  1. Ubah filter dropdown ke **Hanya General** $\rightarrow$ hanya peserta ber-privilege `General` yang tampil.
-  2. Klik **Pilih Semua yang Tampil** $\rightarrow$ counter menampilkan jumlah peserta General yang dipilih.
-  3. Ubah dropdown target menjadi **General** lalu kembali ke **Premium** $\rightarrow$ warna dan teks tombol submit ikut berubah dinamis (`Ubah ke General (N)` biru ↔ `Ubah ke Premium (N)` amber).
-  4. Uji pencarian nama pertama + centang, lalu ganti pencarian nama kedua + centang $\rightarrow$ pastikan pilihan pertama tetap tersimpan.
-  5. Uji tombol **Reset Pilihan** $\rightarrow$ seluruh centang hilang dan tombol submit kembali `disabled`.
-- [ ] **Konfirmasi & Update Massal (`General` → `Premium` dan `Premium` → `General`):**
-  1. Pilih 2 peserta `General`, set target **Premium**, lalu klik **Ubah ke Premium (2)**.
-  2. Pastikan dialog konfirmasi menampilkan tombol amber **Ya, Ubah ke Premium** (bukan tombol merah *Ya, Hapus*).
-  3. Klik konfirmasi $\rightarrow$ muncul toast *"Privilege 2 peserta berhasil diubah menjadi Premium"*, modal tertutup, dan dropdown privilege kedua peserta pada tabel **Daftar Peserta** langsung berubah menjadi **Premium** (warna emas).
-  4. Refresh halaman (`Cmd+R` / `F5`) $\rightarrow$ perubahan tetap tersimpan di database.
-  5. Ulangi dari **Premium** kembali ke **General** $\rightarrow$ dialog menampilkan tombol biru **Ya, Ubah ke General**, setelah konfirmasi kedua peserta kembali menjadi **General** (warna biru).
-- [ ] **Sinkronisasi Single Update → Modal Bulk:**
-  1. Ubah privilege 1 peserta melalui dropdown satuan di tabel **Daftar Peserta** tanpa refresh halaman.
-  2. Buka modal **Ubah Privilege Massal** $\rightarrow$ pastikan badge privilege peserta tersebut di dalam modal sudah menunjukkan status terbaru.
-- [ ] **Role Read-Only (`admin`):**
-  1. Login sebagai user dengan role `admin` $\rightarrow$ buka `/admin/sessions/1` $\rightarrow$ tombol **Ubah Privilege Massal** tidak tampil, modal tidak di-render, dan tidak ada error JavaScript di browser Console.
+- [ ] **Modal Export Excel + Preview:**
+  1. Klik tombol **Export Excel** → modal terbuka dalam ukuran ringkas (`540px`) menampilkan 2 input tanggal berdampingan, keterangan warna Excel, serta tombol **Batal**, **Preview**, dan **Download Excel**.
+  2. Klik **Preview** → tombol berubah menjadi loading (*Memuat...*), modal melebar mulus (`1120px`), lalu tabel matriks tampil dengan:
+     - Header 2 baris (**Hari**, **Tanggal**, dan **Nama Mentor** ter-merge di atas nama-nama mentor),
+     - Sel hijau (`#bbf7d0`) untuk pertemuan yang sudah presensi, sel kuning (`#fef08a`) untuk jadwal yang belum presensi,
+     - Ringkasan periode, jumlah hari, jumlah mentor, dan total presensi,
+     - Baris bawah **TOTAL PERTEMUAN** (sticky saat di-scroll ke bawah).
+  3. Scroll tabel secara vertikal & horizontal → pastikan header atas, baris **TOTAL PERTEMUAN** bawah, serta kolom **Hari** & **Tanggal** di sisi kiri tetap menempel (sticky).
+  4. Klik **Download Excel** → file `.xlsx` terunduh dan isinya identik dengan preview.
+- [ ] **Modal Export CSV + Preview:**
+  1. Klik tombol **Export CSV** → keterangan warna Excel tersembunyi, tombol konfirmasi bertuliskan **Download CSV**.
+  2. Klik **Preview** → badge menunjukkan *Preview CSV (.csv — Teks Polos)*, header 1 baris datar, sel berlatar putih tanpa warna hijau/kuning, dan baris bawah `TOTAL PERTEMUAN` + kolom tanggal kosong + angka total.
+  3. Klik **Download CSV** → file `.csv` terunduh dan isinya identik dengan preview.
+- [ ] **Download Langsung Tanpa Preview:**
+  1. Buka modal **Export Excel** atau **Export CSV**, langsung klik **Download** tanpa klik **Preview** → file tetap terunduh normal seperti sebelumnya.
+- [ ] **Perubahan Tanggal Setelah Preview (Stale Detection):**
+  1. Muat preview untuk rentang tanggal pertama.
+  2. Ubah **Tanggal Mulai** atau **Tanggal Akhir** → muncul banner kuning *"Rentang tanggal berubah. Klik Preview untuk memperbarui data pratinjau."* beserta tombol **Perbarui Preview**.
+  3. Klik **Perbarui Preview** → banner hilang dan tabel preview diperbarui sesuai rentang baru.
+- [ ] **Validasi & Tutup Preview:**
+  1. Set `Tanggal Akhir < Tanggal Mulai` lalu klik **Preview** → muncul toast error dan tidak menembak request sia-sia.
+  2. Klik **Tutup Preview** → area preview tertutup dan ukuran modal kembali ringkas (`540px`).
+  3. Tutup modal lalu buka lagi → kondisi modal bersih (preview tertutup).
 
 ---
 
 ## 6. Risiko & Jebakan Umum (Agar Tidak Terjadi Bug)
 
-1. **Keliru Mengubah `users.role` Alih-alih `exam_session_participants.privilege`:**
-   - *Jebakan:* Mengupdate tabel `users` akan mengubah hak akses global user di seluruh sistem!
-   - *Solusi:* Update **hanya** kolom `privilege` pada tabel `exam_session_participants`.
-2. **Celah Keamanan Cross-Session (IDOR):**
-   - *Jebakan:* Hanya memvalidasi `exists:exam_session_participants,id` tanpa memfilter `exam_session_id`, sehingga peserta sesi lain bisa diubah privilege-nya.
-   - *Solusi:* Wajib gunakan `Rule::exists('exam_session_participants', 'id')->where(fn ($q) => $q->where('exam_session_id', (int) $sessionId))` dan `where('exam_session_id', $validatedSessionId)` pada query update.
-3. **Tombol Konfirmasi Salah Teks & Warna ("Ya, Hapus" Merah):**
-   - *Jebakan:* Memanggil `customConfirm(confirmMsg, callback)` hanya dengan 2 argumen sehingga muncul tombol merah `"Ya, Hapus"` saat mengubah privilege.
-   - *Solusi:* Selalu oper argumen ke-3 dan ke-4: `customConfirm(confirmMsg, callback, confirmBtnText, confirmBtnColor)`.
-4. **Data Privilege Stale di Modal Saat Diubah via Dropdown Satuan:**
-   - *Jebakan:* Mengubah privilege lewat dropdown di tabel tidak memperbarui array `allParticipants`, sehingga ketika membuka modal bulk sesudahnya badge masih menampilkan privilege lama.
-   - *Solusi:* Terapkan Sub-Edit 3.4 untuk menyinkronkan `allParticipants` di dalam `updateParticipantPrivilege()`.
-5. **JavaScript Error Saat Role `admin` Membuka Halaman:**
-   - *Jebakan:* Memasang `.addEventListener(...)` pada `bulkPrivilegeSearchInput`, `bulkPrivilegeFilter`, atau `bulkPrivilegeModal` tanpa mengecek apakah elemen tersebut ada (karena modal dibungkus `@if(auth()->user()->role !== 'admin')`).
-   - *Solusi:* Selalu bungkus dengan `if (el) { ... }`.
-6. **Duplikasi Fungsi `escapeHtmlSafe` atau Import Controller:**
-   - *Jebakan:* Menambahkan ulang `use Illuminate\Support\Facades\DB;` atau `function escapeHtmlSafe(...)` yang sudah ada.
-   - *Solusi:* Gunakan ulang import controller dan helper JS `escapeHtmlSafe` yang sudah tersedia di file masing-masing.
-7. **Hitungan `updated_count` Berbeda di MySQL vs SQLite:**
-   - *Jebakan:* Mengembalikan langsung hasil integer dari `->update(...)` di MySQL dapat mengembalikan `0` bila nilai privilege sudah sama pada detik yang sama.
-   - *Solusi:* Hitung jumlah baris yang cocok dengan `(clone $query)->count()` di dalam `DB::transaction` sebelum `$query->update(...)`.
+1. **Mengubah `exportRecap()` Menjadi JSON Validation Response:**
+   - *Jebakan:* Mengganti `$validator->validate()` di `exportRecap()` menjadi `validationResponse()` akan membuat test eksisting `AdminClassroomRecapExportTest::test_export_validates_required_dates_range_and_format` gagal karena test tersebut menguji `assertSessionHasErrors(...)`.
+   - *Solusi:* Gunakan `makeRecapValidator()` untuk berbagi aturan, lalu biarkan `exportRecap()` memanggil `->validate()` dan hanya `previewRecap()` yang mengembalikan `validationResponse()`.
+2. **Route Preview Diletakkan Setelah `/admin/classrooms/{id}`:**
+   - *Jebakan:* Menaruh `GET /admin/classrooms/attendances/preview` di bawah `GET /admin/classrooms/{id}` berisiko bentrok pola route.
+   - *Solusi:* Daftarkan tepat di bawah `GET /admin/classrooms/attendances/export` di dalam `SuperAdminMiddleware`.
+3. **Inline `max-width: 500px` Menghalangi Modal Melebar:**
+   - *Jebakan:* Jika `style="max-width: 500px;"` masih tertinggal di HTML modal, menambahkan class `.is-expanded` tidak akan melebarkan modal karena kalah spesifisitas inline style.
+   - *Solusi:* Hapus `max-width: 500px;` dari atribut `style` dan kontrol lebar sepenuhnya lewat class `.export-modal-content` & `.export-modal-content.is-expanded`.
+4. **Menggunakan Class `.data-table` pada Tabel Preview:**
+   - *Jebakan:* `public/css/app.css` memiliki `.data-table tr:hover { background: rgba(37, 99, 235, 0.06) !important; }` yang menimpa warna hijau/kuning sel Excel serta padding `16px` yang terlalu lebar untuk matriks.
+   - *Solusi:* Gunakan class khusus `.export-preview-table`.
+5. **Tidak Meng-escape Nama Mentor / Classroom di JavaScript:**
+   - *Jebakan:* Memasukkan `mentor.name` atau `cell.text` langsung ke template string `innerHTML` membuka celah XSS jika ada karakter `<`, `>`, atau `"`.
+   - *Solusi:* Selalu bungkus dengan `escapeExportHtml(...)`.
+6. **Crash `Unexpected token '<'` Saat Sesi Login Habis:**
+   - *Jebakan:* `SuperAdminMiddleware` melakukan redirect `302` ke halaman HTML login saat sesi habis; langsung memanggil `response.json()` akan melempar error parsing yang membingungkan user.
+   - *Solusi:* Cek `response.redirected || !contentType.includes('application/json')` sebelum `response.json()`.
+7. **Border Sticky Hilang pada `border-collapse: collapse`:**
+   - *Jebakan:* Di Chrome/Edge, tabel dengan `border-collapse: collapse` dan `position: sticky` sering kehilangan garis batas sel saat di-scroll.
+   - *Solusi:* Gunakan `border-collapse: separate; border-spacing: 0;` sebagaimana tercantum pada Sub-Edit 4.2.
